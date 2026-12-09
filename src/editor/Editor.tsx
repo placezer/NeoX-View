@@ -1,0 +1,183 @@
+// NeoX Edit: drawing screen. Pages on the left, tools on top, properties on the right.
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { Item, Project } from "../types.ts";
+import { newPage, uid } from "../logic.ts";
+import { edit, redo, undo, useStore } from "../store.ts";
+import { Canvas, isTyping, updateItems, type Tool } from "./Canvas.tsx";
+import { Inspector } from "./Inspector.tsx";
+import type { DialogSpec } from "../ui.tsx";
+
+const TOOLS: { id: Tool; label: string; key: string; icon: string }[] = [
+  { id: "select", label: "선택", key: "V", icon: "↖" },
+  { id: "rect", label: "사각형", key: "R", icon: "▭" },
+  { id: "ellipse", label: "원", key: "O", icon: "◯" },
+  { id: "line", label: "선", key: "L", icon: "╱" },
+  { id: "text", label: "글씨", key: "T", icon: "A" },
+  { id: "value", label: "값 표시", key: "1", icon: "12.3" },
+  { id: "lamp", label: "램프", key: "2", icon: "●" },
+  { id: "breaker", label: "차단기", key: "3", icon: "▣" },
+  { id: "bar", label: "막대", key: "4", icon: "▮" },
+  { id: "button", label: "버튼", key: "5", icon: "⏻" },
+  { id: "link", label: "화면 이동", key: "6", icon: "→" },
+];
+
+let clipboard: Item[] = [];
+
+export function Editor({ openDialog }: { openDialog: (d: DialogSpec) => void }) {
+  const { project, past, future } = useStore();
+  const [pageId, setPageId] = useState(project.start);
+  const page = project.pages.find((p) => p.id === pageId) ?? project.pages[0];
+  const [tool, setTool] = useState<Tool>("select");
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [grid, setGrid] = useState(10);
+  const [snap, setSnap] = useState(true);
+  const [zoom, setZoom] = useState(1);
+  const [fit, setFit] = useState(0);
+
+  const tags = useMemo(() => new Map(project.tags.map((t) => [t.id, t])), [project.tags]);
+  const pageName = useCallback((id: string | null) => project.pages.find((p) => p.id === id)?.name ?? "(화면 없음)", [project.pages]);
+
+  useEffect(() => { setSel(new Set()); }, [page.id]);
+
+  // Drop selection of items that no longer exist (undo, delete).
+  useEffect(() => {
+    const ids = new Set(page.items.map((i) => i.id));
+    if ([...sel].some((id) => !ids.has(id))) setSel(new Set([...sel].filter((id) => ids.has(id))));
+  }, [page.items, sel]);
+
+  const delSel = () => {
+    if (sel.size === 0) return;
+    updateItems(page.id, (items) => items.filter((i) => !sel.has(i.id) || i.locked));
+    setSel(new Set());
+  };
+  const paste = (items: Item[], dx: number) => {
+    const copies = items.map((i) => ({ ...i, id: uid("i"), x: i.x + dx, y: i.y + dx, locked: false }));
+    updateItems(page.id, (list) => [...list, ...copies]);
+    setSel(new Set(copies.map((c) => c.id)));
+  };
+  const order = (how: "front" | "back" | "up" | "down") => {
+    updateItems(page.id, (items) => {
+      const picked = items.filter((i) => sel.has(i.id));
+      const rest = items.filter((i) => !sel.has(i.id));
+      if (how === "front") return [...rest, ...picked];
+      if (how === "back") return [...picked, ...rest];
+      const a = [...items];
+      const idx = a.map((i, k) => (sel.has(i.id) ? k : -1)).filter((k) => k >= 0);
+      if (how === "up") for (const k of idx.reverse()) { if (k < a.length - 1 && !sel.has(a[k + 1].id)) [a[k], a[k + 1]] = [a[k + 1], a[k]]; }
+      else for (const k of idx) { if (k > 0 && !sel.has(a[k - 1].id)) [a[k], a[k - 1]] = [a[k - 1], a[k]]; }
+      return a;
+    });
+  };
+  const nudge = (dx: number, dy: number) =>
+    updateItems(page.id, (items) => items.map((i) => (sel.has(i.id) && !i.locked ? { ...i, x: i.x + dx, y: i.y + dy } : i)), "nudge");
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (isTyping() || document.querySelector(".modal-back")) return;
+      const k = e.key;
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (ctrl && k.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
+      if (ctrl && k.toLowerCase() === "y") { e.preventDefault(); redo(); return; }
+      if (ctrl && k.toLowerCase() === "a") { e.preventDefault(); setSel(new Set(page.items.map((i) => i.id))); return; }
+      if (ctrl && k.toLowerCase() === "c") { clipboard = page.items.filter((i) => sel.has(i.id)); return; }
+      if (ctrl && k.toLowerCase() === "x") { clipboard = page.items.filter((i) => sel.has(i.id)); delSel(); return; }
+      if (ctrl && k.toLowerCase() === "v") { e.preventDefault(); if (clipboard.length) paste(clipboard, 20); return; }
+      if (ctrl && k.toLowerCase() === "d") { e.preventDefault(); paste(page.items.filter((i) => sel.has(i.id)), 20); return; }
+      if (ctrl && k === "]") { order("front"); return; }
+      if (ctrl && k === "[") { order("back"); return; }
+      if (ctrl) return;
+      if (k === "Delete" || k === "Backspace") { delSel(); return; }
+      if (k === "Escape") { setSel(new Set()); setTool("select"); return; }
+      if (k.startsWith("Arrow") && sel.size) {
+        e.preventDefault();
+        const s = e.shiftKey ? 10 : 1;
+        nudge(k === "ArrowLeft" ? -s : k === "ArrowRight" ? s : 0, k === "ArrowUp" ? -s : k === "ArrowDown" ? s : 0);
+        return;
+      }
+      if (k.toLowerCase() === "f") { setFit((f) => f + 1); return; }
+      const t = TOOLS.find((x) => x.key.toLowerCase() === k.toLowerCase());
+      if (t) setTool(t.id);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  const addPage = () => {
+    const p = newPage(project.pages.length + 1);
+    edit((pr) => ({ ...pr, pages: [...pr.pages, p] }));
+    setPageId(p.id);
+  };
+  const dupPage = () => {
+    const p = { ...page, id: uid("p"), name: `${page.name} 복사`, items: page.items.map((i) => ({ ...i, id: uid("i") })) };
+    edit((pr) => ({ ...pr, pages: [...pr.pages, p] }));
+    setPageId(p.id);
+  };
+  const delPage = () => {
+    if (project.pages.length <= 1) return;
+    openDialog({
+      title: "화면 지우기",
+      body: <p>“{page.name}” 화면과 그 위의 그림 {page.items.length}개를 지웁니다. 되돌리기(Ctrl+Z)로 되살릴 수 있습니다.</p>,
+      ok: "지우기",
+      danger: true,
+      onOk: () => {
+        const rest = project.pages.filter((p) => p.id !== page.id);
+        edit((pr: Project) => ({
+          ...pr,
+          pages: rest.map((p) => ({ ...p, items: p.items.map((i) => (i.target === page.id ? { ...i, target: null } : i)) })),
+          start: pr.start === page.id ? rest[0].id : pr.start,
+        }));
+        setPageId(rest[0].id);
+      },
+    });
+  };
+
+  return (
+    <div className="editor">
+      <aside className="pages" aria-label="화면 목록">
+        <div className="side-h"><span>화면 {project.pages.length}</span>
+          <span className="gap4">
+            <button className="btn sm" onClick={addPage} title="새 화면">＋</button>
+            <button className="btn sm" onClick={dupPage} title="이 화면 복사">⧉</button>
+            <button className="btn sm" onClick={delPage} disabled={project.pages.length <= 1} title="이 화면 지우기">🗑</button>
+          </span>
+        </div>
+        {project.pages.map((p) => (
+          <button key={p.id} className={`pageitem ${p.id === page.id ? "sel" : ""}`} onClick={() => setPageId(p.id)}>
+            <span className="name">{p.name}</span>
+            <span className="sub small">{p.id === project.start ? "★ 시작 · " : ""}{p.items.length}개</span>
+          </button>
+        ))}
+      </aside>
+
+      <section className="work">
+        <div className="toolbar" role="toolbar" aria-label="그리기 도구">
+          {TOOLS.map((t) => (
+            <button key={t.id} className={`tool ${tool === t.id ? "on" : ""}`} onClick={() => setTool(t.id)} title={`${t.label} (${t.key})`} aria-pressed={tool === t.id}>
+              <span className="ti">{t.icon}</span><span className="tl">{t.label}</span>
+            </button>
+          ))}
+          <span className="tsep" />
+          <button className="btn sm" onClick={undo} disabled={past.length === 0} title="되돌리기 (Ctrl+Z)">↶ 되돌리기</button>
+          <button className="btn sm" onClick={redo} disabled={future.length === 0} title="다시 하기 (Ctrl+Y)">↷</button>
+          <span className="tsep" />
+          <button className="btn sm" onClick={() => order("front")} disabled={!sel.size} title="맨 앞으로 (Ctrl+])">맨 앞</button>
+          <button className="btn sm" onClick={() => order("back")} disabled={!sel.size} title="맨 뒤로 (Ctrl+[)">맨 뒤</button>
+          <button className="btn sm" onClick={() => paste(page.items.filter((i) => sel.has(i.id)), 20)} disabled={!sel.size} title="복제 (Ctrl+D)">복제</button>
+          <button className="btn sm" onClick={delSel} disabled={!sel.size} title="지우기 (Delete)">지우기</button>
+          <span className="grow" />
+          <label className="check sm"><input type="checkbox" checked={snap} onChange={(e) => setSnap(e.target.checked)} /> 격자 맞춤</label>
+          <select className="input sm" value={grid} onChange={(e) => setGrid(Number(e.target.value))} aria-label="격자 간격">
+            {[0, 5, 10, 20, 40].map((g) => <option key={g} value={g}>{g ? `${g}px` : "격자 없음"}</option>)}
+          </select>
+          <button className="btn sm" onClick={() => setFit((f) => f + 1)} title="화면에 맞춤 (F)">{Math.round(zoom * 100)}%</button>
+        </div>
+        <Canvas page={page} tags={tags} pageName={pageName} tool={tool} setTool={setTool} sel={sel} setSel={setSel}
+          grid={grid} snap={snap} zoom={zoom} setZoom={setZoom} fitSignal={fit} />
+      </section>
+
+      <aside className="inspector" aria-label="속성">
+        <Inspector project={project} page={page} sel={sel} />
+      </aside>
+    </div>
+  );
+}

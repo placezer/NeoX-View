@@ -1,0 +1,16 @@
+[package]
+name = "nethub-check"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+nethub-config = { path = "../../../../NeoX NetHub/NeoX/crates/nethub-config" }
+nethub-core = { path = "../../../../NeoX NetHub/NeoX/crates/nethub-core" }
+nethub-server = { path = "../../../../NeoX NetHub/NeoX/crates/nethub-server" }
+nethub-sim = { path = "../../../../NeoX NetHub/NeoX/crates/nethub-sim" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+
+[workspace]
