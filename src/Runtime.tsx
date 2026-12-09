@@ -68,7 +68,7 @@ export function Runtime({ project, openDialog }: { project: Project; openDialog:
     }
     const cur = lv.value === 1 ? 1 : 0;
     const target = it.action === "on" ? 1 : it.action === "off" ? 0 : cur ? 0 : 1;
-    const isBreaker = it.type === "breaker";
+    const isBreaker = it.type === "breaker" || (it.type === "symbol" && it.sym === "ds");
     const word = isBreaker ? (target ? "투입" : "개방") : target ? tag.onText || "ON" : tag.offText || "OFF";
     const run = () => doWrite(tag, target, word).catch(() => {});
     if (tag.write.confirm || isBreaker) {

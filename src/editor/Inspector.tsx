@@ -5,10 +5,11 @@ import { align, type Align } from "../logic.ts";
 import { edit } from "../store.ts";
 import { updateItems } from "./Canvas.tsx";
 import { ColorField, Field, NumField } from "../ui.tsx";
+import { SYM_INFO, SYMBOLS, type SymKind } from "../symbols.tsx";
 
 const TYPE_NAME: Record<Item["type"], string> = {
   rect: "사각형", ellipse: "원", line: "선", text: "글씨", value: "값 표시", lamp: "램프",
-  breaker: "차단기", bar: "막대 그래프", button: "버튼", link: "화면 이동",
+  breaker: "차단기", bar: "막대 그래프", button: "버튼", link: "화면 이동", symbol: "전력 심볼",
 };
 
 /** Which tag kinds each item can show. */
@@ -100,11 +101,24 @@ function MultiProps({ page, items, sel }: { page: Page; items: Item[]; sel: Set<
 
 function ItemProps({ project, page, it }: { project: Project; page: Page; it: Item }) {
   const set = (p: Partial<Item>, key: string) => updateItems(page.id, (list) => list.map((i) => (i.id === it.id ? { ...i, ...p } : i)), `it${it.id}${key}`);
-  const kinds = KINDS_FOR[it.type];
+  const kinds = it.type === "symbol" ? (it.sym === "ds" ? (["DI", "DO"] as TagKind[]) : it.sym === "relay" ? (["DI"] as TagKind[]) : undefined) : KINDS_FOR[it.type];
   const tag = project.tags.find((t) => t.id === it.tag);
   return (
     <div className="insp">
-      <h3>{TYPE_NAME[it.type]}</h3>
+      <h3>{it.type === "symbol" ? SYM_INFO[it.sym]?.name ?? TYPE_NAME.symbol : TYPE_NAME[it.type]}</h3>
+      {it.type === "symbol" && (
+        <Field label="심볼">
+          <select className="input" value={it.sym} onChange={(e) => {
+            const s = SYM_INFO[e.target.value as SymKind];
+            set({ sym: s.id, ...(s.state ? {} : { tag: null }) }, "sym");
+          }}>
+            {SYMBOLS.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+          {!SYM_INFO[it.sym]?.state && <p className="sub small">그림만 있는 심볼입니다. 단로기와 계전기는 태그를 연결하면 상태가 바뀝니다.</p>}
+          {it.sym === "ds" && <p className="sub small">DI/DO 태그 1 = 투입, 0 = 개방. 쓰기 주소가 있으면 실행 화면에서 눌러 조작합니다(확인창).</p>}
+          {it.sym === "relay" && <p className="sub small">DI 태그가 1이면 “동작”. 태그의 ON 경보를 켜면 경보로도 올라갑니다.</p>}
+        </Field>
+      )}
       <div className="row2">
         <NumField label="X" value={it.x} onChange={(v) => set({ x: v }, "x")} />
         <NumField label="Y" value={it.y} onChange={(v) => set({ y: v }, "y")} />
@@ -120,8 +134,8 @@ function ItemProps({ project, page, it }: { project: Project; page: Page; it: It
         </Field>
       )}
 
-      {(it.type === "text" || it.type === "button" || it.type === "link" || it.type === "lamp" || it.type === "breaker" || it.type === "bar") && (
-        <Field label={it.type === "text" ? "글씨" : it.type === "button" ? "버튼 글씨" : "이름표"}>
+      {(it.type === "text" || it.type === "button" || it.type === "link" || it.type === "lamp" || it.type === "breaker" || it.type === "bar" || it.type === "symbol") && (
+        <Field label={it.type === "text" ? "글씨" : it.type === "button" ? "버튼 글씨" : it.type === "symbol" && it.sym === "relay" ? "계전기 번호 (예: 51, OCGR)" : "이름표"}>
           <input className="input" value={it.text} onChange={(e) => set({ text: e.target.value }, "text")} />
         </Field>
       )}

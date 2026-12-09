@@ -78,6 +78,12 @@ fn project_read(path: String) -> Result<Option<String>, String> {
     }
 }
 
+/// Raw bytes of a file the user picked (tag files from other programs may be CP949).
+#[tauri::command]
+fn file_read_bytes(path: String) -> Result<Vec<u8>, String> {
+    std::fs::read(&path).map_err(|e| format!("{path}: {e}"))
+}
+
 /// Saves through a temporary file and a rename, keeping the previous file as `.bak`.
 #[tauri::command]
 fn project_write(path: String, text: String) -> Result<(), String> {
@@ -102,6 +108,7 @@ pub fn run() {
             hub_connect,
             hub_disconnect,
             hub_request,
+            file_read_bytes,
             project_default_path,
             project_read,
             project_write,

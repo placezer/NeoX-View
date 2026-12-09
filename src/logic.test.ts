@@ -4,6 +4,7 @@ import {
   align, alarmOf, checkFormula, compile, formatValue, newItem, newProject, newTag,
   parseProject, rangesFor, tagValue, tagsFromCsv, tagsToCsv, toEng, toRaw, validateTags,
 } from "./logic.ts";
+import { decodeText, tagsFromAnyView } from "./anyview.ts";
 
 let n = 0;
 function test(name: string, f: () => void) {
@@ -118,6 +119,28 @@ test("align", () => {
   assert.equal(left[2].x, 400);
   const sp = align([a, b, c], new Set(["a", "b", "c"]), "hspace");
   assert.equal(sp[1].x, 10 + 120 + (510 - 360) / 2);
+});
+
+test("anyview import", () => {
+  const text = [
+    "1,AI,AI_0001,전압R,0,3,,4,kV,#0.000,,0,0,1,0,10,0.00,100,0.00,1.00,1.00,,,1,90,0.00,-1,-1,-1,-1,,1,500,,,",
+    "1,AI,AI_0002,역률,0,1,,5,,#0.00,,4,0,0,0,0.00,0.00,0.00,0.00,1.00,1.00,,,0,0.00,0.00,-1,-1,-1,-1,,0,500,,,",
+    "1,DI,DI_0000,차단기,0,1,,2,3,1,,,,,,,,,,,,,,3,,,5,6,-1,-1,,1,500,,,",
+    "1,DO,DO_0000,투입,0,1,1,7,,0,?,,,,,,,,,,,,,,,,,,,,,,,,,",
+    "1,DG,DG_0000,,0,5,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,",
+    "0,AI,AI_0009,,0,1,,0,,#0.00,,0,0,0,0,0,0,0,0,1,1,,,0,0,0,-1,-1,-1,-1,,0,500,,,",
+  ].join("\r\n");
+  const r = tagsFromAnyView(text);
+  assert.equal(r.tags.length, 4);
+  assert.equal(r.skipped.length, 2);
+  const [ai, pf, di, dO] = r.tags;
+  assert.equal(ai.port, 3); assert.equal(ai.index, 4); assert.equal(ai.unit, "kV"); assert.equal(ai.decimals, 3);
+  assert.equal(ai.scale.mode, "linear"); assert.equal(toEng(5, ai.scale), 50); assert.equal(ai.hi, 90);
+  assert.equal(tagValue(pf, 65535), -1);
+  assert.equal(di.bit, 3); assert.equal(di.invert, true); assert.equal(di.alarmOn, true);
+  assert.equal(tagValue(di, 8), 0); assert.equal(tagValue(di, 0), 1);
+  assert.equal(dO.write?.address, "7"); assert.equal(dO.write?.station, 1); assert.equal(dO.write?.confirm, true);
+  assert.equal(decodeText(new Uint8Array([0xc0, 0xfc, 0xbe, 0xd0])), "전압");
 });
 
 console.log(`\n${n}개 시험 통과`);

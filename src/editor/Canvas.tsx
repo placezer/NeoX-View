@@ -1,11 +1,12 @@
 // Drawing canvas: select, move, resize, draw, marquee, zoom and pan. SVG in page units.
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Item, ItemType, Page, Tag } from "../types.ts";
+import { SYM_INFO, type SymKind } from "../symbols.tsx";
 import { bounds, newItem } from "../logic.ts";
 import { edit } from "../store.ts";
 import { renderItem, type RenderCtx } from "../render.tsx";
 
-export type Tool = "select" | ItemType;
+export type Tool = "select" | ItemType | `sym:${SymKind}`;
 
 interface Props {
   page: Page;
@@ -25,7 +26,7 @@ interface Props {
 type Drag =
   | { kind: "move"; sx: number; sy: number; orig: Map<string, Item>; key: string; moved: boolean }
   | { kind: "resize"; handle: string; sx: number; sy: number; orig: Item; key: string }
-  | { kind: "draw"; sx: number; sy: number; x: number; y: number; type: ItemType }
+  | { kind: "draw"; sx: number; sy: number; x: number; y: number; type: ItemType; sym?: SymKind }
   | { kind: "marquee"; sx: number; sy: number; x: number; y: number; add: boolean }
   | { kind: "pan"; cx: number; cy: number; px: number; py: number };
 
@@ -109,7 +110,8 @@ export function Canvas(props: Props) {
     if (tool !== "select") {
       const x = sn(p.x, e.altKey);
       const y = sn(p.y, e.altKey);
-      setDrag({ kind: "draw", sx: x, sy: y, x, y, type: tool });
+      if (tool.startsWith("sym:")) setDrag({ kind: "draw", sx: x, sy: y, x, y, type: "symbol", sym: tool.slice(4) as SymKind });
+      else setDrag({ kind: "draw", sx: x, sy: y, x, y, type: tool as ItemType });
       return;
     }
     const hit = itemAt(e.target);
@@ -185,7 +187,11 @@ export function Canvas(props: Props) {
   const onPointerUp = () => {
     if (!drag) return;
     if (drag.kind === "draw") {
-      const base = newItem(drag.type, drag.sx, drag.sy);
+      let base = newItem(drag.type, drag.sx, drag.sy);
+      if (drag.sym) {
+        const si = SYM_INFO[drag.sym];
+        base = { ...base, sym: drag.sym, w: si.w, h: si.h, x: drag.sx - si.w / 2, y: drag.sy - si.h / 2, text: drag.sym === "relay" ? "OCR" : "" };
+      }
       const dw = drag.x - drag.sx;
       const dh = drag.y - drag.sy;
       let it: Item;

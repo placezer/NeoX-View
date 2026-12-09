@@ -11,7 +11,8 @@ export function uid(prefix: string): string {
 
 // ---------------------------------------------------------------- formulas
 // A tiny safe parser: numbers, x, + - * / ^, parentheses, unary minus,
-// and functions abs, sqrt, min, max, round. No eval().
+// and functions abs, sqrt, min, max, round, plus s16/s32 (signed), hib/lob
+// (high/low byte) for converted device words. No eval().
 
 type Tok = { t: "n"; v: number } | { t: "x" } | { t: "op"; v: string } | { t: "f"; v: string };
 const FUNCS: Record<string, (...a: number[]) => number> = {
@@ -20,6 +21,13 @@ const FUNCS: Record<string, (...a: number[]) => number> = {
   min: Math.min,
   max: Math.max,
   round: Math.round,
+  /** unsigned 16-bit word read as signed (-32768~32767) */
+  s16: (v) => { const w = Math.trunc(v) & 0xffff; return w >= 0x8000 ? w - 0x10000 : w; },
+  /** unsigned 32-bit word read as signed */
+  s32: (v) => Math.trunc(v) | 0,
+  /** high / low byte of a 16-bit word */
+  hib: (v) => (Math.trunc(v) >> 8) & 0xff,
+  lob: (v) => Math.trunc(v) & 0xff,
 };
 
 function lex(src: string): Tok[] {
@@ -47,7 +55,7 @@ function lex(src: string): Tok[] {
       const w = s.slice(i, j).toLowerCase();
       if (w === "x") out.push({ t: "x" });
       else if (w in FUNCS) out.push({ t: "f", v: w });
-      else throw new Error(`모르는 이름: ${w} (x와 abs, sqrt, min, max, round만 씀)`);
+      else throw new Error(`모르는 이름: ${w} (x와 abs, sqrt, min, max, round, s16, s32, hib, lob만 씀)`);
       i = j;
       continue;
     }
@@ -181,8 +189,8 @@ export function tagValue(tag: Tag, raw: number | string | null): number | string
   const n = typeof raw === "number" ? raw : Number(raw);
   if (!Number.isFinite(n)) return null;
   if (tag.kind === "DI" || tag.kind === "DO") {
-    if (tag.bit !== null) return Number((BigInt(Math.trunc(n)) >> BigInt(tag.bit)) & 1n);
-    return n !== 0 ? 1 : 0;
+    const b = tag.bit !== null ? Number((BigInt(Math.trunc(n)) >> BigInt(tag.bit)) & 1n) : n !== 0 ? 1 : 0;
+    return tag.invert ? 1 - b : b;
   }
   return toEng(n, tag.scale);
 }
@@ -270,6 +278,7 @@ export function newTag(n: number, base?: Partial<Tag>): Tag {
     lo: null,
     onText: "ON",
     offText: "OFF",
+    invert: false,
     alarmOn: false,
     write: null,
     ...base,
@@ -279,7 +288,7 @@ export function newTag(n: number, base?: Partial<Tag>): Tag {
 const ITEM_SIZE: Record<ItemType, [number, number]> = {
   rect: [120, 80], ellipse: [100, 100], line: [160, 0], text: [140, 32],
   value: [140, 40], lamp: [36, 36], breaker: [40, 56], bar: [32, 140],
-  button: [110, 40], link: [140, 40],
+  button: [110, 40], link: [140, 40], symbol: [60, 100],
 };
 
 export function newItem(type: ItemType, x: number, y: number): Item {
@@ -294,7 +303,7 @@ export function newItem(type: ItemType, x: number, y: number): Item {
     fontSize: type === "value" ? 20 : 16,
     color: "",
     tag: null, target: null, action: "toggle",
-    min: 0, max: 100, onColor: "", offColor: "", locked: false,
+    min: 0, max: 100, onColor: "", offColor: "", sym: "tr", locked: false,
   };
 }
 
@@ -339,7 +348,7 @@ export function parseProject(text: string): Project {
 
 // ---------------------------------------------------------------- CSV (Excel compatible)
 
-const CSV_COLS = ["이름", "설명", "종류", "포트", "메모리", "번지", "비트", "가공", "x1", "x2", "y1", "y2", "계산식", "역산식", "단위", "소수점", "상한", "하한", "ON글", "OFF글", "ON경보", "쓰기주소", "쓰기국번", "쓰기형식", "쓰기확인"];
+const CSV_COLS = ["이름", "설명", "종류", "포트", "메모리", "번지", "비트", "가공", "x1", "x2", "y1", "y2", "계산식", "역산식", "단위", "소수점", "상한", "하한", "ON글", "OFF글", "반전", "ON경보", "쓰기주소", "쓰기국번", "쓰기형식", "쓰기확인"];
 
 function csvCell(v: unknown): string {
   const s = v === null || v === undefined ? "" : String(v);
@@ -352,7 +361,7 @@ export function tagsToCsv(tags: Tag[]): string {
     rows.push([
       t.name, t.desc, t.kind, t.port, t.mem, t.index, t.bit ?? "", t.scale.mode,
       t.scale.x1, t.scale.x2, t.scale.y1, t.scale.y2, t.scale.expr, t.scale.inverse,
-      t.unit, t.decimals, t.hi ?? "", t.lo ?? "", t.onText, t.offText, t.alarmOn ? 1 : 0,
+      t.unit, t.decimals, t.hi ?? "", t.lo ?? "", t.onText, t.offText, t.invert ? 1 : 0, t.alarmOn ? 1 : 0,
       t.write?.address ?? "", t.write?.station ?? "", t.write?.kind ?? "", t.write ? (t.write.confirm ? 1 : 0) : "",
     ].map(csvCell).join(","));
   }
@@ -417,6 +426,7 @@ export function tagsFromCsv(text: string): { tags: Tag[]; errors: string[] } {
       lo: opt(g("하한")),
       onText: g("ON글") || "ON",
       offText: g("OFF글") || "OFF",
+      invert: g("반전") === "1",
       alarmOn: g("ON경보") === "1",
     });
     t.scale = {

@@ -24,6 +24,26 @@ export async function readTextFile(filters: Filter[]): Promise<{ path: string; t
   return text === null ? null : { path, text };
 }
 
+/** Asks for a file and returns its bytes (for files that may not be UTF-8). */
+export async function readBytesFile(filters: Filter[]): Promise<{ path: string; bytes: Uint8Array } | null> {
+  if (!inTauri) {
+    return new Promise((resolve) => {
+      const i = document.createElement("input");
+      i.type = "file";
+      i.accept = filters.flatMap((f) => f.extensions.map((e) => `.${e}`)).join(",");
+      i.onchange = async () => {
+        const f = i.files?.[0];
+        resolve(f ? { path: f.name, bytes: new Uint8Array(await f.arrayBuffer()) } : null);
+      };
+      i.click();
+    });
+  }
+  const path = await open({ multiple: false, directory: false, filters });
+  if (!path || Array.isArray(path)) return null;
+  const bytes = await invoke<number[]>("file_read_bytes", { path });
+  return { path, bytes: new Uint8Array(bytes) };
+}
+
 /** Asks where to save, then writes. Returns the path, or null if cancelled. */
 export async function writeTextFile(text: string, defaultName: string, filters: Filter[]): Promise<string | null> {
   if (!inTauri) {

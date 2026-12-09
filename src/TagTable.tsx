@@ -6,7 +6,8 @@ import { checkFormula, formatValue, newTag, tagsFromCsv, tagsToCsv, toEng, uid, 
 import { edit, useStore } from "./store.ts";
 import { liveOf, useLiveVersion } from "./hub.ts";
 import { Field, NumField, type DialogSpec } from "./ui.tsx";
-import { readTextFile, writeTextFile } from "./files.ts";
+import { readBytesFile, readTextFile, writeTextFile } from "./files.ts";
+import { decodeText, tagsFromAnyView } from "./anyview.ts";
 
 const KIND_TEXT: Record<TagKind, string> = { AI: "수치 입력", AO: "수치 출력", DI: "접점 입력", DO: "접점 출력" };
 
@@ -89,6 +90,29 @@ export function TagTable({ openDialog }: { openDialog: (d: DialogSpec) => void }
       onOk: () => setTags((ts) => [...ts, ...tags]),
     });
   };
+  const importAnyView = async () => {
+    const f = await readBytesFile([{ name: "애니뷰 태그 (Parsing.Tag)", extensions: ["Tag", "tag", "csv", "txt"] }]);
+    if (!f) return;
+    const { tags, skipped, notes } = tagsFromAnyView(decodeText(f.bytes));
+    const taken = new Set(project.tags.map((t) => t.name));
+    const dup = tags.filter((t) => taken.has(t.name)).length;
+    openDialog({
+      title: "애니뷰 태그 가져오기",
+      body: (
+        <div>
+          <p>
+            태그 {tags.length}개를 읽었습니다 (AI {tags.filter((t) => t.kind === "AI").length} · AO {tags.filter((t) => t.kind === "AO").length} · DI {tags.filter((t) => t.kind === "DI").length} · DO {tags.filter((t) => t.kind === "DO").length}). 기존 태그 뒤에 덧붙입니다.
+            {dup > 0 && ` 이름이 이미 있는 태그 ${dup}개는 겹치니 가져온 뒤 확인하세요.`}
+          </p>
+          <p className="sub small">애니뷰 번지는 NetHub의 같은 포트·같은 번지(word)로 옮깁니다. 출력(AO·DO)은 쓰기 확인이 켜진 상태로 들어옵니다.</p>
+          {skipped.length > 0 && (<><h4>건너뛴 줄 {skipped.length}개</h4><ul className="errlist">{skipped.slice(0, 12).map((e) => <li key={e}>{e}</li>)}{skipped.length > 12 && <li>… 외 {skipped.length - 12}개</li>}</ul></>)}
+          {notes.length > 0 && (<><h4>확인할 것 {notes.length}개</h4><ul className="errlist">{notes.slice(0, 12).map((e) => <li key={e}>{e}</li>)}{notes.length > 12 && <li>… 외 {notes.length - 12}개</li>}</ul></>)}
+        </div>
+      ),
+      ok: `${tags.length}개 추가`,
+      onOk: () => setTags((ts) => [...ts, ...tags]),
+    });
+  };
   const bulkSet = (patch: Partial<Tag>) => setTags((ts) => ts.map((t) => (checked.has(t.id) ? { ...t, ...patch } : t)));
   const allChecked = list.length > 0 && list.every((t) => checked.has(t.id));
 
@@ -103,6 +127,7 @@ export function TagTable({ openDialog }: { openDialog: (d: DialogSpec) => void }
           <span className="tsep" />
           <button className="btn sm" onClick={importCsv}>CSV 가져오기</button>
           <button className="btn sm" onClick={exportCsv} disabled={!project.tags.length}>CSV 내보내기</button>
+          <button className="btn sm" onClick={importAnyView} title="애니뷰 워크샵의 Parsing.Tag 파일에서 태그를 가져옵니다">애니뷰 태그…</button>
           <span className="grow" />
           <select className="input sm" value={kindF} onChange={(e) => setKindF(e.target.value as TagKind | "")} aria-label="종류로 거르기">
             <option value="">전체 종류</option>
@@ -263,7 +288,10 @@ function TagDetail({ tag }: { tag: Tag }) {
             <Field label="OFF 글"><input className="input" value={tag.offText} onChange={(e) => set({ offText: e.target.value }, "off")} /></Field>
           </div>
           {tag.kind === "DI" && (
-            <label className="check"><input type="checkbox" checked={tag.alarmOn} onChange={(e) => set({ alarmOn: e.target.checked }, "al")} /> ON이면 경보 (예: 트립, 고장)</label>
+            <>
+              <label className="check"><input type="checkbox" checked={tag.invert} onChange={(e) => set({ invert: e.target.checked }, "inv")} /> 반전 (접점이 1이면 OFF로 봄, b접점)</label>
+              <label className="check"><input type="checkbox" checked={tag.alarmOn} onChange={(e) => set({ alarmOn: e.target.checked }, "al")} /> ON이면 경보 (예: 트립, 고장)</label>
+            </>
           )}
           <p className="sub small">비트를 비우면 값 전체가 0이 아니면 ON. 비트(0~31)를 넣으면 그 비트만 봅니다 (1워드 = 접점 16개).</p>
         </>

@@ -1,4 +1,6 @@
 // NeoX View project model. Saved as JSON (`*.neoxv.json`).
+import type { SymKind } from "./symbols.tsx";
+
 // Tags sit on top of NetHub communication memory: port + memory kind + index.
 
 export type MemKind = "word" | "dword" | "float" | "double" | "int64" | "string";
@@ -53,6 +55,8 @@ export interface Tag {
   lo: number | null;
   onText: string;
   offText: string;
+  /** DI/DO: show the contact reversed (1 → OFF, 0 → ON) */
+  invert: boolean;
   /** DI: the ON state is abnormal (alarm) */
   alarmOn: boolean;
   write: TagWrite | null;
@@ -60,7 +64,7 @@ export interface Tag {
 
 export type ItemType =
   | "rect" | "ellipse" | "line" | "text"
-  | "value" | "lamp" | "breaker" | "bar" | "button" | "link";
+  | "value" | "lamp" | "breaker" | "bar" | "button" | "link" | "symbol";
 
 export type ButtonAction = "on" | "off" | "toggle" | "input";
 
@@ -89,6 +93,8 @@ export interface Item {
   /** lamp/breaker ON and OFF colors ("" = theme default) */
   onColor: string;
   offColor: string;
+  /** symbol: which single-line diagram symbol (see symbols.tsx) */
+  sym: SymKind;
   locked: boolean;
 }
 

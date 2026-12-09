@@ -4,6 +4,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import type { Item, Live, Tag } from "./types.ts";
 import { alarmOf, formatValue } from "./logic.ts";
+import { drawSymbol, SYM_INFO } from "./symbols.tsx";
 
 export interface RenderCtx {
   tags: Map<string, Tag>;
@@ -118,6 +119,27 @@ export function renderItem(it: Item, ctx: RenderCtx): ReactNode {
           className: ctx.onAction && tag?.write ? "clickable" : undefined,
           onClick: ctx.onAction && tag?.write ? () => ctx.onAction!(it) : undefined,
           title: tag ? `${tag.name}${tag.write ? " · 눌러서 투입/개방" : ""}${qMark ? ` · ${qMark}` : ""}` : undefined,
+        },
+      );
+    }
+
+    case "symbol": {
+      const info = SYM_INFO[it.sym] ?? SYM_INFO.tr;
+      const st = run && info.state && tag
+        ? { on: lv?.value === 1 ? true : lv?.value === 0 ? false : null, bad: !!bad, alarm: !!(lv && alarmOf(tag, lv.value)) }
+        : null;
+      const canAct = !!(ctx.onAction && info.state && it.sym === "ds" && tag?.write);
+      return frame(
+        it,
+        <>
+          <rect x={x} y={y} width={w} height={h} className="sym-hit" />
+          {drawSymbol(info.id, x, y, w, h, st, it.text)}
+          {it.sym !== "relay" && it.text && <text x={x + w + 4} y={y + 12} className="item-cap">{it.text}</text>}
+        </>,
+        {
+          className: canAct ? "clickable" : undefined,
+          onClick: canAct ? () => ctx.onAction!(it) : undefined,
+          title: `${info.name}${tag ? ` · ${tag.name}` : ""}${canAct ? " · 눌러서 투입/개방" : ""}${tag && qMark ? ` · ${qMark}` : ""}`,
         },
       );
     }
