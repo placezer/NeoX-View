@@ -189,7 +189,9 @@ export function tagValue(tag: Tag, raw: number | string | null): number | string
   const n = typeof raw === "number" ? raw : Number(raw);
   if (!Number.isFinite(n)) return null;
   if (tag.kind === "DI" || tag.kind === "DO") {
-    const b = tag.bit !== null ? Number((BigInt(Math.trunc(n)) >> BigInt(tag.bit)) & 1n) : n !== 0 ? 1 : 0;
+    // A bit that is not a whole number 0~63 (typo, bad CSV) falls back to "whole value".
+    const bit = tag.bit !== null && Number.isInteger(tag.bit) && tag.bit >= 0 && tag.bit < 64 ? tag.bit : null;
+    const b = bit !== null ? Number((BigInt(Math.trunc(n)) >> BigInt(bit)) & 1n) : n !== 0 ? 1 : 0;
     return tag.invert ? 1 - b : b;
   }
   return toEng(n, tag.scale);
@@ -201,10 +203,9 @@ export function formatValue(tag: Tag | undefined, v: number | string | null): st
   if (typeof v === "string") return v;
   if (tag.kind === "DI" || tag.kind === "DO") return v ? tag.onText || "ON" : tag.offText || "OFF";
   if (!Number.isFinite(v)) return "식 오류";
-  return v.toLocaleString("ko-KR", {
-    minimumFractionDigits: tag.decimals,
-    maximumFractionDigits: tag.decimals,
-  });
+  // Out-of-range digits (bad CSV or file) would make toLocaleString throw.
+  const d = Number.isFinite(tag.decimals) ? Math.max(0, Math.min(10, Math.trunc(tag.decimals))) : 1;
+  return v.toLocaleString("ko-KR", { minimumFractionDigits: d, maximumFractionDigits: d });
 }
 
 export type AlarmLevel = "hi" | "lo" | "on" | null;
@@ -234,6 +235,7 @@ export function rangesFor(tags: Tag[], maxGap = 32, maxCount = 2000): MemRange[]
   const by = new Map<string, number[]>();
   for (const t of tags) {
     if (t.index < 0 || !Number.isInteger(t.index)) continue;
+    if (t.port < 0 || t.port > 65535 || !Number.isInteger(t.port)) continue;
     const k = `${t.port}:${t.mem}`;
     const a = by.get(k) ?? [];
     a.push(t.index);
@@ -253,6 +255,20 @@ export function rangesFor(tags: Tag[], maxGap = 32, maxCount = 2000): MemRange[]
     flush();
   }
   return out.sort((a, b) => a.port - b.port || a.mem.localeCompare(b.mem) || a.start - b.start);
+}
+
+/**
+ * Ranges to subscribe, kept within the server's limit of subscriptions per client
+ * (NetHub: 64) by joining ranges across wider gaps when the tags are scattered.
+ */
+export function subscribeRanges(tags: Tag[], limit = 64): MemRange[] {
+  let gap = 32;
+  let r = rangesFor(tags, gap);
+  while (r.length > limit && gap < 2000) {
+    gap *= 2;
+    r = rangesFor(tags, gap);
+  }
+  return r;
 }
 
 // ---------------------------------------------------------------- defaults
@@ -331,10 +347,12 @@ export function parseProject(text: string): Project {
   try { j = JSON.parse(text); } catch { throw new Error("프로젝트 파일이 JSON 형식이 아님"); }
   const o = j as Partial<Project>;
   if (o.format !== "neox-view") throw new Error("NeoX View 프로젝트 파일이 아님");
+  if (!Array.isArray(o.pages ?? []) || !Array.isArray(o.tags ?? [])) throw new Error("프로젝트 파일의 화면·태그 목록이 잘못됨");
   const base = newProject();
+  // Items of a kind this version does not know (file from a newer version) are left out.
   const pages = (o.pages ?? []).map((pg, i) => ({
     ...newPage(i + 1), ...pg,
-    items: (pg.items ?? []).map((it) => ({ ...newItem(it.type, 0, 0), ...it })),
+    items: (Array.isArray(pg.items) ? pg.items : []).filter((it) => it && it.type in ITEM_SIZE).map((it) => ({ ...newItem(it.type, 0, 0), ...it })),
   }));
   if (pages.length === 0) pages.push(base.pages[0]);
   return {

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import {
   align, alarmOf, checkFormula, compile, formatValue, newItem, newProject, newTag,
-  parseProject, rangesFor, tagValue, tagsFromCsv, tagsToCsv, toEng, toRaw, validateTags,
+  parseProject, rangesFor, subscribeRanges, tagValue, tagsFromCsv, tagsToCsv, toEng, toRaw, validateTags,
 } from "./logic.ts";
 import { decodeText, tagsFromAnyView } from "./anyview.ts";
 
@@ -141,6 +141,32 @@ test("anyview import", () => {
   assert.equal(tagValue(di, 8), 0); assert.equal(tagValue(di, 0), 1);
   assert.equal(dO.write?.address, "7"); assert.equal(dO.write?.station, 1); assert.equal(dO.write?.confirm, true);
   assert.equal(decodeText(new Uint8Array([0xc0, 0xfc, 0xbe, 0xd0])), "전압");
+});
+
+test("bad input does not throw", () => {
+  // A bit or decimals that is not a whole number in range must not crash the screen.
+  assert.equal(tagValue(newTag(0, { kind: "DI", bit: NaN }), 4), 1);
+  assert.equal(tagValue(newTag(0, { kind: "DI", bit: 1.5 }), 0), 0);
+  assert.equal(formatValue(newTag(0, { decimals: -1 }), 1.26), "1");
+  assert.equal(formatValue(newTag(0, { decimals: 99 }), 1), "1.0000000000");
+  assert.equal(formatValue(newTag(0, { decimals: NaN }), 1.26), "1.3");
+  // An item kind this version does not know is dropped, the rest of the file opens.
+  const p = newProject();
+  const text = JSON.stringify({ ...p, pages: [{ ...p.pages[0], items: [newItem("rect", 0, 0), { ...newItem("rect", 0, 0), type: "future" }] }] });
+  assert.equal(parseProject(text).pages[0].items.length, 1);
+  assert.throws(() => parseProject(JSON.stringify({ format: "neox-view", pages: 3 })));
+});
+
+test("subscribe ranges stay within the server limit", () => {
+  // 200 tags 100 apart: 200 ranges with the normal gap, joined to fit 64 subscriptions.
+  const tags = Array.from({ length: 200 }, (_, i) => newTag(i, { index: i * 100 }));
+  assert.equal(rangesFor(tags).length, 200);
+  const r = subscribeRanges(tags);
+  assert.ok(r.length <= 64, String(r.length));
+  for (const t of tags) assert.ok(r.some((x) => t.index >= x.start && t.index < x.start + x.count));
+  assert.ok(r.every((x) => x.count <= 2000));
+  // A port that is not a whole number is skipped (it would make the whole connect fail).
+  assert.equal(rangesFor([newTag(0, { port: 1.5 }), newTag(1, { port: -1 })]).length, 0);
 });
 
 console.log(`\n${n}개 시험 통과`);

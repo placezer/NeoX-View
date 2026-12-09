@@ -30,8 +30,11 @@ export function Runtime({ project, openDialog }: { project: Project; openDialog:
     return () => window.removeEventListener("keydown", onKey);
   }, [project.pages, page.id]);
 
-  const addLog = (text: string, ok: boolean) =>
+  const addLog = (text: string, ok: boolean) => {
     setLog((l) => [{ at: new Date().toLocaleTimeString("ko-KR"), text, ok }, ...l].slice(0, 50));
+    // A failed write must be seen: the record is in the alarm panel, so open it.
+    if (!ok) setPanel("alarm");
+  };
 
   const doWrite = async (tag: Tag, value: number, what: string) => {
     try {
@@ -71,7 +74,8 @@ export function Runtime({ project, openDialog }: { project: Project; openDialog:
     const isBreaker = it.type === "breaker" || (it.type === "symbol" && it.sym === "ds");
     const word = isBreaker ? (target ? "투입" : "개방") : target ? tag.onText || "ON" : tag.offText || "OFF";
     const run = () => doWrite(tag, target, word).catch(() => {});
-    if (tag.write.confirm || isBreaker) {
+    // A toggle from an unknown state (no good value) is a guess: always ask first.
+    if (tag.write.confirm || isBreaker || (it.action === "toggle" && lv.quality !== "good")) {
       openDialog({
         title: `${word} 확인`,
         body: (

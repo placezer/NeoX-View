@@ -6,7 +6,7 @@ import { checkFormula, formatValue, newTag, tagsFromCsv, tagsToCsv, toEng, uid, 
 import { edit, useStore } from "./store.ts";
 import { liveOf, useLiveVersion } from "./hub.ts";
 import { Field, NumField, type DialogSpec } from "./ui.tsx";
-import { readBytesFile, readTextFile, writeTextFile } from "./files.ts";
+import { readBytesFile, writeTextFile } from "./files.ts";
 import { decodeText, tagsFromAnyView } from "./anyview.ts";
 
 const KIND_TEXT: Record<TagKind, string> = { AI: "수치 입력", AO: "수치 출력", DI: "접점 입력", DO: "접점 출력" };
@@ -70,14 +70,19 @@ export function TagTable({ openDialog }: { openDialog: (d: DialogSpec) => void }
     const copies = src.map((t) => ({ ...t, id: uid("t"), name: `${t.name}_복사`, scale: { ...t.scale }, write: t.write ? { ...t.write } : null }));
     setTags((ts) => [...ts, ...copies]);
   };
-  const exportCsv = async () => {
+  /** File work that fails (locked file, no permission) tells the person instead of doing nothing. */
+  const guard = (what: string, fn: () => Promise<void>) => () => {
+    fn().catch((e) => openDialog({ title: `${what} 실패`, body: <p className="mono small">{String((e as Error)?.message ?? e)}</p>, ok: "확인", onOk: () => {} }));
+  };
+  const exportCsv = guard("CSV 내보내기", async () => {
     const path = await writeTextFile(tagsToCsv(project.tags), `${project.name}-태그.csv`, [{ name: "CSV (엑셀)", extensions: ["csv"] }]);
     if (path) openDialog({ title: "내보냈습니다", body: <p className="mono small">{path}</p>, ok: "확인", onOk: () => {} });
-  };
-  const importCsv = async () => {
-    const f = await readTextFile([{ name: "CSV (엑셀)", extensions: ["csv"] }]);
+  });
+  const importCsv = guard("CSV 가져오기", async () => {
+    // Excel on Korean Windows saves CSV in CP949 unless "CSV UTF-8" is picked: read bytes and detect.
+    const f = await readBytesFile([{ name: "CSV (엑셀)", extensions: ["csv"] }]);
     if (!f) return;
-    const { tags, errors } = tagsFromCsv(f.text);
+    const { tags, errors } = tagsFromCsv(decodeText(f.bytes));
     openDialog({
       title: "CSV 가져오기",
       body: (
@@ -89,8 +94,8 @@ export function TagTable({ openDialog }: { openDialog: (d: DialogSpec) => void }
       ok: `${tags.length}개 추가`,
       onOk: () => setTags((ts) => [...ts, ...tags]),
     });
-  };
-  const importAnyView = async () => {
+  });
+  const importAnyView = guard("애니뷰 태그 가져오기", async () => {
     const f = await readBytesFile([{ name: "애니뷰 태그 (Parsing.Tag)", extensions: ["Tag", "tag", "csv", "txt"] }]);
     if (!f) return;
     const { tags, skipped, notes } = tagsFromAnyView(decodeText(f.bytes));
@@ -112,7 +117,7 @@ export function TagTable({ openDialog }: { openDialog: (d: DialogSpec) => void }
       ok: `${tags.length}개 추가`,
       onOk: () => setTags((ts) => [...ts, ...tags]),
     });
-  };
+  });
   const bulkSet = (patch: Partial<Tag>) => setTags((ts) => ts.map((t) => (checked.has(t.id) ? { ...t, ...patch } : t)));
   const allChecked = list.length > 0 && list.every((t) => checked.has(t.id));
 
@@ -184,7 +189,7 @@ export function TagTable({ openDialog }: { openDialog: (d: DialogSpec) => void }
                       </select>
                     </td>
                     <td><input className="cell n" value={t.index} onChange={(e) => num(e.target.value, (v) => setTag(t.id, { index: v }, "idx"))} /></td>
-                    <td><input className="cell n s" value={t.bit ?? ""} placeholder="-" onChange={(e) => setTag(t.id, { bit: e.target.value.trim() === "" ? null : Number(e.target.value) }, "bit")} disabled={t.kind === "AI" || t.kind === "AO"} /></td>
+                    <td><input className="cell n s" value={t.bit ?? ""} placeholder="-" onChange={(e) => { const b = bitOf(e.target.value); if (b !== undefined) setTag(t.id, { bit: b }, "bit"); }} disabled={t.kind === "AI" || t.kind === "AO"} /></td>
                     <td className="sub small">{t.scale.mode === "raw" ? "원값" : t.scale.mode === "linear" ? `${t.scale.x1}~${t.scale.x2}→${t.scale.y1}~${t.scale.y2}` : t.scale.expr}</td>
                     <td><input className="cell s" value={t.unit} onChange={(e) => setTag(t.id, { unit: e.target.value }, "unit")} /></td>
                     <td><input className="cell n s" value={t.decimals} onChange={(e) => num(e.target.value, (v) => setTag(t.id, { decimals: Math.max(0, Math.min(10, v)) }, "dec"))} /></td>
@@ -217,6 +222,12 @@ export function TagTable({ openDialog }: { openDialog: (d: DialogSpec) => void }
 function num(s: string, f: (v: number) => void) {
   const v = Number(s);
   if (s.trim() !== "" && Number.isFinite(v)) f(v);
+}
+/** Bit field: "" = no bit (null), 0~31 = that bit, anything else is not taken (undefined). */
+function bitOf(s: string): number | null | undefined {
+  if (s.trim() === "") return null;
+  const v = Number(s);
+  return Number.isInteger(v) && v >= 0 && v <= 31 ? v : undefined;
 }
 function optNum(s: string): number | null {
   const v = Number(s);
@@ -287,11 +298,9 @@ function TagDetail({ tag }: { tag: Tag }) {
             <Field label="ON 글"><input className="input" value={tag.onText} onChange={(e) => set({ onText: e.target.value }, "on")} /></Field>
             <Field label="OFF 글"><input className="input" value={tag.offText} onChange={(e) => set({ offText: e.target.value }, "off")} /></Field>
           </div>
+          <label className="check"><input type="checkbox" checked={tag.invert} onChange={(e) => set({ invert: e.target.checked }, "inv")} /> 반전 (접점이 1이면 OFF로 봄, b접점{tag.kind === "DO" ? ". 쓸 때도 뒤집어 씀" : ""})</label>
           {tag.kind === "DI" && (
-            <>
-              <label className="check"><input type="checkbox" checked={tag.invert} onChange={(e) => set({ invert: e.target.checked }, "inv")} /> 반전 (접점이 1이면 OFF로 봄, b접점)</label>
-              <label className="check"><input type="checkbox" checked={tag.alarmOn} onChange={(e) => set({ alarmOn: e.target.checked }, "al")} /> ON이면 경보 (예: 트립, 고장)</label>
-            </>
+            <label className="check"><input type="checkbox" checked={tag.alarmOn} onChange={(e) => set({ alarmOn: e.target.checked }, "al")} /> ON이면 경보 (예: 트립, 고장)</label>
           )}
           <p className="sub small">비트를 비우면 값 전체가 0이 아니면 ON. 비트(0~31)를 넣으면 그 비트만 봅니다 (1워드 = 접점 16개).</p>
         </>

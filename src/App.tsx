@@ -22,6 +22,7 @@ export default function App() {
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
   const [note, setNote] = useState("");
   const [ready, setReady] = useState(false);
+  const [gen, setGen] = useState(0);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -58,8 +59,11 @@ export default function App() {
     flash(`저장함: ${p}`);
   };
   const doSave = async () => {
+    // A project without a file yet (new, example) asks where to go, so it never
+    // overwrites the project that was saved in the default file before.
+    if (!getStore().path && inTauri) return doSaveAs();
     try {
-      await saveTo(path ?? (await defaultProjectPath()));
+      await saveTo(getStore().path ?? (await defaultProjectPath()));
     } catch (e) { flash(`저장 실패: ${(e as Error).message ?? e}`); }
   };
   const doSaveAs = async () => {
@@ -67,6 +71,12 @@ export default function App() {
       const p = await writeTextFile(JSON.stringify(getStore().project, null, 1), `${project.name}.neoxv.json`, FILTER);
       if (p) { saved(p); localStorage.setItem("lastProject", p); flash(`저장함: ${p}`); }
     } catch (e) { flash(`저장 실패: ${(e as Error).message ?? e}`); }
+  };
+  /** Puts another project in the window: live link off, editor and runtime start from its first screen. */
+  const replace = (p: Project, at: string | null) => {
+    disconnect();
+    load(p, at);
+    setGen((g) => g + 1);
   };
   const ifSaved = (then: () => void) => {
     if (!getStore().dirty) { then(); return; }
@@ -76,13 +86,25 @@ export default function App() {
     try {
       const f = await readTextFile(FILTER);
       if (!f) return;
-      load(parseProject(f.text), f.path);
+      replace(parseProject(f.text), f.path);
       localStorage.setItem("lastProject", f.path);
       flash(`열었음: ${f.path}`);
     } catch (e) { flash(`열지 못함: ${(e as Error).message ?? e}`); }
   });
-  const doNew = () => ifSaved(() => { load(newProject(), null); setMode("draw"); });
-  const doSample = () => ifSaved(() => { load(sampleProject(), null); setMode("draw"); });
+  const doNew = () => ifSaved(() => { replace(newProject(), null); setMode("draw"); });
+  const doSample = () => ifSaved(() => { replace(sampleProject(), null); setMode("draw"); });
+
+  // Closing the window with unsaved changes asks first.
+  useEffect(() => {
+    if (!inTauri) return;
+    const w = getCurrentWindow();
+    const un = w.onCloseRequested((e) => {
+      if (!getStore().dirty) return;
+      e.preventDefault();
+      setDialog({ title: "저장하지 않은 변경", body: <p>저장하지 않은 변경이 있습니다. 저장하지 않고 닫을까요?</p>, ok: "저장 안 하고 닫기", danger: true, onOk: () => w.destroy() });
+    });
+    return () => { un.then((f) => f()); };
+  }, []);
 
   const switchMode = (m: Mode) => {
     if (m !== "run" && mode === "run") disconnect();
@@ -131,9 +153,9 @@ export default function App() {
       </header>
 
       <main className="content">
-        {mode === "draw" && <Editor openDialog={setDialog} />}
-        {mode === "tags" && <TagTable openDialog={setDialog} />}
-        {mode === "run" && <Runtime project={project} openDialog={setDialog} />}
+        {mode === "draw" && <Editor key={gen} openDialog={setDialog} />}
+        {mode === "tags" && <TagTable key={gen} openDialog={setDialog} />}
+        {mode === "run" && <Runtime key={gen} project={project} openDialog={setDialog} />}
       </main>
 
       <footer className="status">

@@ -3,7 +3,10 @@ import { useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { Live, MemKind, Project, Quality, Tag } from "./types.ts";
-import { memKey, rangesFor, tagValue, toRaw } from "./logic.ts";
+import { memKey, subscribeRanges, tagValue, toRaw } from "./logic.ts";
+
+/** NetHub allows 64 subscriptions per client. */
+const MAX_SUBS = 64;
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -72,13 +75,15 @@ async function stopAll() {
 export async function connectHub(p: Project) {
   await stopAll();
   mem.clear();
-  const ranges = rangesFor(p.tags);
+  const all = subscribeRanges(p.tags, MAX_SUBS);
+  const ranges = all.slice(0, MAX_SUBS);
+  const warnings = all.length > MAX_SUBS ? [`태그 번지가 너무 흩어져 있어 구독 범위 ${all.length}개 중 ${MAX_SUBS}개만 받음 (NetHub 한도)`] : [];
   const server = `${p.server.host}:${p.server.port}`;
   if (!inTauri) {
     setLink({ state: "offline", message: "브라우저 미리보기에서는 NetHub에 연결할 수 없음 (시뮬레이션을 쓰세요)", server, warnings: [] });
     return;
   }
-  setLink({ state: "connecting", message: `${server}에 연결 중`, server, warnings: [] });
+  setLink({ state: "connecting", message: `${server}에 연결 중`, server, warnings });
   unlisten.push(
     await listen<MemEvent>("mem", (e) => {
       const m = e.payload;
@@ -101,10 +106,16 @@ export async function connectHub(p: Project) {
       setLink({ warnings: [...link.warnings.slice(-9), w] });
     }),
   );
-  await invoke("hub_connect", {
-    target: { host: p.server.host, port: p.server.port, period_ms: p.server.period_ms },
-    ranges,
-  });
+  try {
+    await invoke("hub_connect", {
+      target: { host: p.server.host, port: Math.round(p.server.port), period_ms: Math.round(p.server.period_ms) },
+      ranges,
+    });
+  } catch (e) {
+    // Wrong settings (e.g. port out of range): say so instead of staying on "connecting".
+    await stopAll();
+    setLink({ state: "offline", message: `연결을 시작하지 못함 (프로젝트 설정의 주소·포트 확인): ${String(e)}` });
+  }
 }
 
 // ---------------------------------------------------------------- simulation
@@ -165,7 +176,9 @@ export async function disconnect() {
 /** Writes an engineering value (AO) or 0/1 (DO) to the device. Call only after the operator confirmed. */
 export async function writeTag(tag: Tag, value: number): Promise<string> {
   if (!tag.write?.address) throw new Error("이 태그에는 쓰기 주소가 없음 (Edit의 태그 표에서 지정)");
-  const raw = tag.kind === "AO" ? toRaw(value, tag.scale) : value ? 1 : 0;
+  // DO: `value` is the state as shown (1 = ON). A reversed contact is written reversed,
+  // so the screen shows what the operator asked for.
+  const raw = tag.kind === "AO" ? toRaw(value, tag.scale) : (tag.invert ? !value : !!value) ? 1 : 0;
   if (!Number.isFinite(raw)) throw new Error("원시값으로 바꾸지 못함 (역산식을 확인)");
   if (link.state === "sim") {
     const k = memKey(tag.port, tag.mem, tag.index);
