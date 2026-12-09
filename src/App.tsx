@@ -274,7 +274,7 @@ function LinkStatus({ project, running }: { project: Project; running: boolean }
   const [cls, word] = !running ? ["", "대기"] : ({
     idle: ["", "연결 안 함"], connecting: ["warn", "◌ 연결 중"], online: ["good", "● 연결됨"], offline: ["bad", "✕ 끊김"], sim: ["sim", "◆ 시뮬레이션"],
   } as const)[link.state];
-  return <span className={`st-cell st-link ${cls}`} title={link.message || undefined}>NetHub {at} · {word}</span>;
+  return <span className={`st-cell st-link ${cls}`} title={link.message || "값을 받아 오는 NetHub 메모리 서버의 주소와 연결 상태"}>메모리 서버 {at} · {word}</span>;
 }
 
 function Shortcuts() {
