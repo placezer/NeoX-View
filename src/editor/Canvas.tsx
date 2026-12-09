@@ -6,7 +6,11 @@ import { bounds, newItem } from "../logic.ts";
 import { edit } from "../store.ts";
 import { renderItem, type RenderCtx } from "../render.tsx";
 
-export type Tool = "select" | ItemType | `sym:${SymKind}`;
+/** Cursor tools change what the mouse does on the page without drawing anything. */
+export type ViewTool = "hand" | "zoomin" | "zoomout" | "zoombox";
+export const VIEW_TOOLS: ViewTool[] = ["hand", "zoomin", "zoomout", "zoombox"];
+export type Tool = "select" | ViewTool | ItemType | `sym:${SymKind}`;
+export type ViewCmd = "fit" | "fitsel" | "100" | "in" | "out";
 
 interface Props {
   page: Page;
@@ -22,6 +26,10 @@ interface Props {
   zoom: number;
   setZoom: (z: number) => void;
   fitSignal: number;
+  /** one-shot view command from the toolbar, menu or keys */
+  viewCmd: { id: number; cmd: ViewCmd };
+  /** keep the drawing tool after placing an item */
+  keepTool: boolean;
 }
 
 type Drag =
@@ -29,7 +37,8 @@ type Drag =
   | { kind: "resize"; handle: string; sx: number; sy: number; orig: Item; key: string }
   | { kind: "draw"; sx: number; sy: number; x: number; y: number; type: ItemType; sym?: SymKind }
   | { kind: "marquee"; sx: number; sy: number; x: number; y: number; add: boolean }
-  | { kind: "pan"; cx: number; cy: number; px: number; py: number };
+  | { kind: "pan"; cx: number; cy: number; px: number; py: number }
+  | { kind: "zoom"; sx: number; sy: number; x: number; y: number; cx: number; cy: number; out: boolean };
 
 const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"] as const;
 let dragSerial = 0;
@@ -49,12 +58,38 @@ export function Canvas(props: Props) {
   useEffect(() => {
     const el = wrap.current;
     if (!el) return;
-    const r = el.getBoundingClientRect();
-    const z = Math.max(0.1, Math.min(4, Math.min((r.width - 60) / page.width, (r.height - 60) / page.height)));
-    setZoom(z);
-    setPan({ x: (r.width - page.width * z) / 2, y: (r.height - page.height * z) / 2 });
+    fitRect({ x: 0, y: 0, w: page.width, h: page.height }, 4);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.fitSignal, page.id]);
+
+  /** Shows a rectangle of the page as large as the view allows. */
+  function fitRect(b: { x: number; y: number; w: number; h: number }, maxZoom = 8) {
+    const r = wrap.current!.getBoundingClientRect();
+    const z = Math.max(0.1, Math.min(maxZoom, Math.min((r.width - 60) / Math.max(1, b.w), (r.height - 60) / Math.max(1, b.h))));
+    setZoom(z);
+    setPan({ x: (r.width - b.w * z) / 2 - b.x * z, y: (r.height - b.h * z) / 2 - b.y * z });
+  }
+  /** Zooms keeping the view point (mx, my) where it is; without a point, the centre of the view. */
+  function zoomAt(nz: number, mx?: number, my?: number) {
+    const r = wrap.current!.getBoundingClientRect();
+    const ax = mx ?? r.width / 2;
+    const ay = my ?? r.height / 2;
+    const z = Math.max(0.1, Math.min(8, nz));
+    setPan({ x: ax - ((ax - pan.x) * z) / zoom, y: ay - ((ay - pan.y) * z) / zoom });
+    setZoom(z);
+  }
+
+  useEffect(() => {
+    if (!wrap.current || props.viewCmd.id === 0) return;
+    const c = props.viewCmd.cmd;
+    if (c === "fit") fitRect({ x: 0, y: 0, w: page.width, h: page.height }, 4);
+    else if (c === "fitsel") {
+      const b = bounds(page.items.filter((i) => sel.has(i.id))) ?? bounds(page.items);
+      if (b) fitRect({ x: b.x - 20, y: b.y - 20, w: b.w + 40, h: b.h + 40 });
+    } else if (c === "100") zoomAt(1);
+    else zoomAt(zoom * (c === "in" ? 1.25 : 0.8));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.viewCmd.id]);
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => { if (e.code === "Space" && !isTyping()) { setSpace(true); } };
@@ -73,11 +108,7 @@ export function Canvas(props: Props) {
   const onWheel = (e: React.WheelEvent) => {
     if (e.ctrlKey) {
       const r = wrap.current!.getBoundingClientRect();
-      const mx = e.clientX - r.left;
-      const my = e.clientY - r.top;
-      const nz = Math.max(0.1, Math.min(8, zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
-      setPan({ x: mx - ((mx - pan.x) * nz) / zoom, y: my - ((my - pan.y) * nz) / zoom });
-      setZoom(nz);
+      zoomAt(zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15), e.clientX - r.left, e.clientY - r.top);
     } else {
       setPan({ x: pan.x - (e.shiftKey ? e.deltaY : e.deltaX), y: pan.y - (e.shiftKey ? 0 : e.deltaY) });
     }
@@ -96,12 +127,20 @@ export function Canvas(props: Props) {
   const onPointerDown = (e: React.PointerEvent) => {
     wrap.current?.focus();
     (e.target as Element).setPointerCapture?.(e.pointerId);
-    if (e.button === 1 || space) {
+    if (e.button === 1 || space || (tool === "hand" && e.button === 0)) {
       setDrag({ kind: "pan", cx: e.clientX, cy: e.clientY, px: pan.x, py: pan.y });
       return;
     }
-    if (e.button !== 0) return;
     const p = toPage(e);
+    if (tool === "zoomin" || tool === "zoomout" || tool === "zoombox") {
+      // Left button does what the tool says; Alt or the right button does the opposite.
+      if (e.button !== 0 && e.button !== 2) return;
+      const r = wrap.current!.getBoundingClientRect();
+      const out = (tool === "zoomout") !== (e.altKey || e.button === 2);
+      setDrag({ kind: "zoom", sx: p.x, sy: p.y, x: p.x, y: p.y, cx: e.clientX - r.left, cy: e.clientY - r.top, out });
+      return;
+    }
+    if (e.button !== 0) return;
     const handle = (e.target as Element).getAttribute?.("data-handle");
     if (handle && sel.size === 1) {
       const it = page.items.find((i) => sel.has(i.id));
@@ -141,6 +180,7 @@ export function Canvas(props: Props) {
       return;
     }
     const p = toPage(e);
+    if (drag.kind === "zoom") { setDrag({ ...drag, x: p.x, y: p.y }); return; }
     if (drag.kind === "move") {
       if (drag.orig.size === 0) return;
       const first = drag.orig.values().next().value as Item;
@@ -205,7 +245,13 @@ export function Canvas(props: Props) {
       }
       updateItems(page.id, (items) => [...items, it]);
       setSel(new Set([it.id]));
-      props.setTool("select");
+      if (!props.keepTool) props.setTool("select");
+    } else if (drag.kind === "zoom") {
+      const w = Math.abs(drag.x - drag.sx);
+      const h = Math.abs(drag.y - drag.sy);
+      // A dragged box is shown full view; a click zooms one step at the pointer.
+      if (!drag.out && w * zoom > 8 && h * zoom > 8) fitRect({ x: Math.min(drag.sx, drag.x), y: Math.min(drag.sy, drag.y), w, h });
+      else zoomAt(zoom * (drag.out ? 1 / 1.5 : 1.5), drag.cx, drag.cy);
     } else if (drag.kind === "marquee") {
       const x1 = Math.min(drag.sx, drag.x), x2 = Math.max(drag.sx, drag.x);
       const y1 = Math.min(drag.sy, drag.y), y2 = Math.max(drag.sy, drag.y);
@@ -231,7 +277,7 @@ export function Canvas(props: Props) {
   return (
     <div
       ref={wrap}
-      className={`canvas ${space || drag?.kind === "pan" ? "panning" : ""} ${tool !== "select" ? "drawing" : ""}`}
+      className={`canvas ${drag?.kind === "pan" ? "grabbing" : space || tool === "hand" ? "panning" : tool === "select" ? "selecting" : tool === "zoomin" ? "zoomin" : tool === "zoomout" ? "zoomout" : "drawing"}`}
       tabIndex={0}
       aria-label="작화 영역"
       onWheel={onWheel}
@@ -269,6 +315,7 @@ export function Canvas(props: Props) {
             {drag?.kind === "draw" && (drag.type === "line"
               ? <line x1={drag.sx} y1={drag.sy} x2={drag.x} y2={drag.y} className="draw-preview" style={{ strokeWidth: 1.5 / zoom }} />
               : <rect x={Math.min(drag.sx, drag.x)} y={Math.min(drag.sy, drag.y)} width={Math.abs(drag.x - drag.sx)} height={Math.abs(drag.y - drag.sy)} className="draw-preview" style={{ strokeWidth: 1.5 / zoom }} />)}
+            {drag?.kind === "zoom" && !drag.out && <rect x={Math.min(drag.sx, drag.x)} y={Math.min(drag.sy, drag.y)} width={Math.abs(drag.x - drag.sx)} height={Math.abs(drag.y - drag.sy)} className="zoombox" style={{ strokeWidth: 1.5 / zoom }} />}
             {drag?.kind === "marquee" && <rect x={Math.min(drag.sx, drag.x)} y={Math.min(drag.sy, drag.y)} width={Math.abs(drag.x - drag.sx)} height={Math.abs(drag.y - drag.sy)} className="marquee" style={{ strokeWidth: 1 / zoom }} />}
           </g>
         </g>

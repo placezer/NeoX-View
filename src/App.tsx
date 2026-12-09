@@ -176,7 +176,11 @@ export default function App() {
         { label: "태그", checked: mode === "tags", run: () => switchMode("tags") },
         { label: "실행", key: "F5", checked: mode === "run", run: () => switchMode("run") },
         null,
-        { label: "화면에 맞춤", key: "F", run: ed("fit") },
+        { label: "확대", key: "+", run: ed("zoomin") },
+        { label: "축소", key: "-", run: ed("zoomout") },
+        { label: "실제 크기 100%", key: "0", run: ed("zoom100") },
+        { label: "화면 전체 보기", key: "F", run: ed("fit") },
+        { label: "고른 그림에 맞춰 보기", key: "Shift+F", run: ed("fitsel") },
         null,
         { label: "밝은 화면", checked: theme === "light", run: () => setTheme("light") },
         { label: "어두운 화면", checked: theme === "dark", run: () => setTheme("dark") },
@@ -282,9 +286,9 @@ function Shortcuts() {
     ["F5", "편집 ↔ 실행"], ["Ctrl+S / Ctrl+Shift+S", "저장 / 다른 이름으로 저장"], ["Ctrl+O", "열기"],
     ["Ctrl+Z / Ctrl+Y", "되돌리기 / 다시 하기"], ["Ctrl+C / X / V / D", "복사 / 잘라내기 / 붙여넣기 / 복제"],
     ["Delete", "지우기"], ["Ctrl+A", "모두 고르기"], ["화살표 (Shift = 10)", "미세 이동"],
-    ["Ctrl+] / Ctrl+[", "맨 앞 / 맨 뒤"], ["V R O L T", "선택 · 사각형 · 원 · 선 · 글씨"],
+    ["Ctrl+] / Ctrl+[", "맨 앞 / 맨 뒤"], ["V R O L T", "선택 · 사각형 · 원 · 선 · 글씨"], ["H / Z / X / W", "손(화면 이동) · 확대 · 축소 · 영역 확대"], ["+ / - / 0", "한 단계 확대 · 축소 · 100%"],
     ["1 ~ 6", "값 표시 · 램프 · 차단기 · 막대 · 버튼 · 화면 이동"], ["7", "심볼 고르기"],
-    ["F", "화면에 맞춤"], ["Ctrl+휠 / Space+끌기", "확대 / 이동"], ["PageUp / PageDown", "실행 화면 넘기기"], ["Esc", "선택 풀기 · 창 닫기"],
+    ["F / Shift+F", "화면 전체 보기 / 고른 그림에 맞춰 보기"], ["Ctrl+휠 / Space·휠 버튼 끌기", "확대 / 이동"], ["PageUp / PageDown", "실행 화면 넘기기"], ["Esc", "선택 풀기 · 창 닫기"],
   ];
   return (
     <table className="keytable">

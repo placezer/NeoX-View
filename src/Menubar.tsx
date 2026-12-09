@@ -15,7 +15,7 @@ export interface MenuItem {
 export interface Menu { label: string; items: (MenuItem | null)[] }
 
 /** Commands of the drawing screen that the menu sends to the editor. */
-export type EditorCmd = "copy" | "cut" | "paste" | "dup" | "del" | "selall" | "front" | "back" | "fit" | "symbols" | "makesym";
+export type EditorCmd = "copy" | "cut" | "paste" | "dup" | "del" | "selall" | "front" | "back" | "fit" | "fitsel" | "zoomin" | "zoomout" | "zoom100" | "symbols" | "makesym";
 export const sendEditor = (c: EditorCmd) => window.dispatchEvent(new CustomEvent<EditorCmd>("neox-cmd", { detail: c }));
 
 export function Menubar({ menus }: { menus: Menu[] }) {

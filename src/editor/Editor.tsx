@@ -4,7 +4,7 @@ import type { Item, Project } from "../types.ts";
 import { canBeShape, newPage, uid } from "../logic.ts";
 import { edit, redo, setHint, undo, useStore } from "../store.ts";
 import type { EditorCmd } from "../Menubar.tsx";
-import { Canvas, isTyping, updateItems, type Tool } from "./Canvas.tsx";
+import { Canvas, isTyping, updateItems, type Tool, type ViewCmd } from "./Canvas.tsx";
 import { Inspector } from "./Inspector.tsx";
 import type { DialogSpec } from "../ui.tsx";
 import { infoOf } from "../symbols.tsx";
@@ -24,6 +24,21 @@ const TOOLS: { id: Tool; label: string; key: string; icon: string }[] = [
   { id: "link", label: "화면 이동", key: "6", icon: "→" },
 ];
 
+/** Cursor tools (left strip): what the mouse does on the page. Icons are 24×24 stroke paths. */
+const CURSORS: { id: Tool; label: string; key: string; tip: string; d: string }[] = [
+  { id: "select", label: "선택", key: "V", tip: "눌러서 고르고 끌어서 옮기기 · 빈 곳을 끌면 여러 개 고르기", d: "M5 3l13 8-6 1.5L9.5 19z" },
+  { id: "hand", label: "손 (화면 이동)", key: "H", tip: "끌어서 화면 옮기기 · 다른 도구에서도 Space나 휠 버튼을 누른 채 끌면 됩니다", d: "M8 12V5.5a1.5 1.5 0 013 0V11m0-6.5a1.5 1.5 0 013 0V11m0-5a1.5 1.5 0 013 0v8.5a6.5 6.5 0 01-6.5 6.5c-2.6 0-4-1-5.3-3L5 14.5c-.9-1.5 1-2.9 2.200-1.600L8 14" },
+  { id: "zoomin", label: "확대", key: "Z", tip: "누른 곳을 확대 · 끌면 그 영역을 화면 가득 · Alt나 오른쪽 버튼은 축소", d: "M10.5 17a6.5 6.5 0 100-13 6.5 6.5 0 000 13zM15.500 15.500L21 21M10.5 7.5v6M7.5 10.5h6" },
+  { id: "zoomout", label: "축소", key: "X", tip: "누른 곳을 축소 · Alt나 오른쪽 버튼은 확대", d: "M10.5 17a6.5 6.5 0 100-13 6.5 6.5 0 000 13zM15.500 15.500L21 21M7.5 10.5h6" },
+  { id: "zoombox", label: "영역 확대", key: "W", tip: "끌어서 그린 영역을 화면 가득 보기", d: "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M9 9h6v6H9z" },
+];
+const VIEWS: { cmd: ViewCmd; label: string; key: string; d: string }[] = [
+  { cmd: "in", label: "한 단계 확대", key: "+", d: "M12 5v14M5 12h14" },
+  { cmd: "out", label: "한 단계 축소", key: "-", d: "M5 12h14" },
+  { cmd: "fit", label: "화면 전체 보기", key: "F", d: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" },
+  { cmd: "fitsel", label: "고른 그림에 맞춰 보기 (고른 것이 없으면 그림 전체)", key: "Shift+F", d: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M9 9h6v6H9z" },
+];
+
 let clipboard: Item[] = [];
 
 export function Editor({ openDialog }: { openDialog: (d: DialogSpec) => void }) {
@@ -37,7 +52,10 @@ export function Editor({ openDialog }: { openDialog: (d: DialogSpec) => void }) 
   const [grid, setGrid] = useState(10);
   const [snap, setSnap] = useState(true);
   const [zoom, setZoom] = useState(1);
-  const [fit, setFit] = useState(0);
+  const [fit] = useState(0);
+  const [viewCmd, setViewCmd] = useState<{ id: number; cmd: ViewCmd }>({ id: 0, cmd: "fit" });
+  const view = (cmd: ViewCmd) => setViewCmd((v) => ({ id: v.id + 1, cmd }));
+  const [keepTool, setKeepTool] = useState(false);
 
   const tags = useMemo(() => new Map(project.tags.map((t) => [t.id, t])), [project.tags]);
   const pageName = useCallback((id: string | null) => project.pages.find((p) => p.id === id)?.name ?? "(화면 없음)", [project.pages]);
@@ -100,7 +118,12 @@ export function Editor({ openDialog }: { openDialog: (d: DialogSpec) => void }) 
         nudge(k === "ArrowLeft" ? -s : k === "ArrowRight" ? s : 0, k === "ArrowUp" ? -s : k === "ArrowDown" ? s : 0);
         return;
       }
-      if (k.toLowerCase() === "f") { setFit((f) => f + 1); return; }
+      if (k.toLowerCase() === "f") { view(e.shiftKey ? "fitsel" : "fit"); return; }
+      if (k === "+" || k === "=") { view("in"); return; }
+      if (k === "-" || k === "_") { view("out"); return; }
+      if (k === "0") { view("100"); return; }
+      const c = CURSORS.find((x) => x.key.toLowerCase() === k.toLowerCase());
+      if (c) { setTool(c.id); return; }
       const t = TOOLS.find((x) => x.key.toLowerCase() === k.toLowerCase());
       if (t) setTool(t.id);
     };
@@ -116,7 +139,11 @@ export function Editor({ openDialog }: { openDialog: (d: DialogSpec) => void }) 
         case "selall": setSel(new Set(page.items.map((i) => i.id))); break;
         case "front": order("front"); break;
         case "back": order("back"); break;
-        case "fit": setFit((f) => f + 1); break;
+        case "fit": view("fit"); break;
+        case "fitsel": view("fitsel"); break;
+        case "zoomin": view("in"); break;
+        case "zoomout": view("out"); break;
+        case "zoom100": view("100"); break;
         case "symbols": setSymOpen(true); break;
         case "makesym":
           if (picked.length === 0) openDialog({ title: "심볼 만들기", body: <p>먼저 화면에서 도형·선·글씨·심볼을 그리고 모두 고른 뒤 다시 누르세요.</p>, ok: "확인", onOk: () => {} });
@@ -132,7 +159,7 @@ export function Editor({ openDialog }: { openDialog: (d: DialogSpec) => void }) 
 
   // Status bar: where we are and what is picked.
   useEffect(() => {
-    const toolName = curSym ? curSym.name : TOOLS.find((t) => t.id === tool)?.label ?? "";
+    const toolName = curSym ? curSym.name : (CURSORS.find((t) => t.id === tool) ?? TOOLS.find((t) => t.id === tool))?.label ?? "";
     setHint(`${page.name} ${Math.round(page.width)}×${Math.round(page.height)} · 그림 ${page.items.length} · 선택 ${sel.size} · 도구 ${toolName} · ${Math.round(zoom * 100)}%`);
   });
   useEffect(() => () => setHint(""), []);
@@ -221,10 +248,28 @@ export function Editor({ openDialog }: { openDialog: (d: DialogSpec) => void }) 
           <select className="input sm" value={grid} onChange={(e) => setGrid(Number(e.target.value))} aria-label="격자 간격">
             {[0, 5, 10, 20, 40].map((g) => <option key={g} value={g}>{g ? `${g}px` : "격자 없음"}</option>)}
           </select>
-          <button className="btn sm" onClick={() => setFit((f) => f + 1)} title="화면에 맞춤 (F)">{Math.round(zoom * 100)}%</button>
+          <label className="check sm" title="그림을 놓은 뒤에도 같은 도구로 계속 그립니다 (Esc로 끝)"><input type="checkbox" checked={keepTool} onChange={(e) => setKeepTool(e.target.checked)} /> 연속 그리기</label>
         </div>
+        <div className="canvas-area">
+          <div className="cursorbar" role="toolbar" aria-label="커서 도구" aria-orientation="vertical">
+            {CURSORS.map((c) => (
+              <button key={c.id} className={`cbtn ${tool === c.id ? "on" : ""}`} onClick={() => setTool(c.id)} aria-pressed={tool === c.id} aria-label={c.label} title={`${c.label} (${c.key}) — ${c.tip}`}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d={c.d} /></svg>
+              </button>
+            ))}
+            <div className="csep" />
+            {VIEWS.map((v) => (
+              <button key={v.cmd} className="cbtn" onClick={() => view(v.cmd)} aria-label={v.label} title={`${v.label} (${v.key})`}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d={v.d} /></svg>
+              </button>
+            ))}
+            <button className="cbtn" onClick={() => view("100")} aria-label="실제 크기 100%" title={`지금 ${Math.round(zoom * 100)}% — 누르면 실제 크기 100% (0)`}>
+              <span className="zt">{Math.round(zoom * 100)}</span>
+            </button>
+          </div>
         <Canvas page={page} tags={tags} syms={project.symbols} pageName={pageName} tool={tool} setTool={setTool} sel={sel} setSel={setSel}
-          grid={grid} snap={snap} zoom={zoom} setZoom={setZoom} fitSignal={fit} />
+          grid={grid} snap={snap} zoom={zoom} setZoom={setZoom} fitSignal={fit} viewCmd={viewCmd} keepTool={keepTool} />
+        </div>
       </section>
 
       <aside className="inspector" aria-label="속성">
