@@ -67,6 +67,21 @@ export function load(project: Project, path: string | null) {
   set({ project, past: [], future: [], dirty: false, path });
 }
 
+// Short line the current screen puts in the status bar (page, selection, zoom).
+let hint = "";
+const hintSubs = new Set<() => void>();
+export function setHint(text: string) {
+  if (text === hint) return;
+  hint = text;
+  hintSubs.forEach((f) => f());
+}
+export function useHint(): string {
+  return useSyncExternalStore(
+    (f) => { hintSubs.add(f); return () => hintSubs.delete(f); },
+    () => hint,
+  );
+}
+
 export function saved(path: string) {
   set({ ...s, dirty: false, path });
 }

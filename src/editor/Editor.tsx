@@ -1,8 +1,9 @@
 // NeoX Edit: drawing screen. Pages on the left, tools on top, properties on the right.
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Item, Project } from "../types.ts";
-import { newPage, uid } from "../logic.ts";
-import { edit, redo, undo, useStore } from "../store.ts";
+import { canBeShape, newPage, uid } from "../logic.ts";
+import { edit, redo, setHint, undo, useStore } from "../store.ts";
+import type { EditorCmd } from "../Menubar.tsx";
 import { Canvas, isTyping, updateItems, type Tool } from "./Canvas.tsx";
 import { Inspector } from "./Inspector.tsx";
 import type { DialogSpec } from "../ui.tsx";
@@ -103,9 +104,38 @@ export function Editor({ openDialog }: { openDialog: (d: DialogSpec) => void }) 
       const t = TOOLS.find((x) => x.key.toLowerCase() === k.toLowerCase());
       if (t) setTool(t.id);
     };
+    // The same commands from the menu bar.
+    const onCmd = (e: Event) => {
+      const picked = page.items.filter((i) => sel.has(i.id));
+      switch ((e as CustomEvent<EditorCmd>).detail) {
+        case "copy": clipboard = picked; break;
+        case "cut": clipboard = picked; delSel(); break;
+        case "paste": if (clipboard.length) paste(clipboard, 20); break;
+        case "dup": if (picked.length) paste(picked, 20); break;
+        case "del": delSel(); break;
+        case "selall": setSel(new Set(page.items.map((i) => i.id))); break;
+        case "front": order("front"); break;
+        case "back": order("back"); break;
+        case "fit": setFit((f) => f + 1); break;
+        case "symbols": setSymOpen(true); break;
+        case "makesym":
+          if (picked.length === 0) openDialog({ title: "심볼 만들기", body: <p>먼저 화면에서 도형·선·글씨·심볼을 그리고 모두 고른 뒤 다시 누르세요.</p>, ok: "확인", onOk: () => {} });
+          else if (!picked.every(canBeShape)) openDialog({ title: "심볼 만들기", body: <p>심볼로 만들 수 있는 것은 사각형·원·선·글씨·라이브러리 심볼입니다. 값 표시·버튼 같은 것은 빼고 고르세요.</p>, ok: "확인", onOk: () => {} });
+          else makeSymbol();
+          break;
+      }
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("neox-cmd", onCmd);
+    return () => { window.removeEventListener("keydown", onKey); window.removeEventListener("neox-cmd", onCmd); };
   });
+
+  // Status bar: where we are and what is picked.
+  useEffect(() => {
+    const toolName = curSym ? curSym.name : TOOLS.find((t) => t.id === tool)?.label ?? "";
+    setHint(`${page.name} ${Math.round(page.width)}×${Math.round(page.height)} · 그림 ${page.items.length} · 선택 ${sel.size} · 도구 ${toolName} · ${Math.round(zoom * 100)}%`);
+  });
+  useEffect(() => () => setHint(""), []);
 
   const makeSymbol = () => {
     const items = page.items.filter((i) => sel.has(i.id));

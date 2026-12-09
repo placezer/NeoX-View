@@ -3,20 +3,24 @@ import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Project } from "./types.ts";
 import { newProject, parseProject } from "./logic.ts";
-import { edit, getStore, load, saved, useStore } from "./store.ts";
-import { disconnect, inTauri } from "./hub.ts";
+import { edit, getStore, load, redo, saved, undo, useHint, useStore } from "./store.ts";
+import { disconnect, getLink, inTauri, useLiveVersion } from "./hub.ts";
 import { defaultProjectPath, readPath, readTextFile, writePath, writeTextFile } from "./files.ts";
 import { Editor } from "./editor/Editor.tsx";
 import { TagTable } from "./TagTable.tsx";
 import { Runtime } from "./Runtime.tsx";
 import { sampleProject } from "./sample.ts";
 import { Dialog, Field, NumField, type DialogSpec } from "./ui.tsx";
+import { Menubar, sendEditor, type EditorCmd, type Menu } from "./Menubar.tsx";
 
+import pkg from "../package.json";
+
+const APP_VERSION = pkg.version;
 type Mode = "draw" | "tags" | "run";
 const FILTER = [{ name: "NeoX View 프로젝트", extensions: ["json"] }];
 
 export default function App() {
-  const { project, dirty, path } = useStore();
+  const { project, dirty, path, past, future } = useStore();
   const [mode, setMode] = useState<Mode>("draw");
   const [theme, setTheme] = useState(() => localStorage.getItem("theme") ?? "dark");
   const [dialog, setDialog] = useState<DialogSpec | null>(null);
@@ -130,27 +134,82 @@ export default function App() {
 
   if (!ready) return <div className="loading">NeoX View 여는 중…</div>;
 
+  const drawing = mode === "draw";
+  const editing = mode !== "run";
+  const ed = (c: EditorCmd) => (drawing ? () => sendEditor(c) : undefined);
+  const menus: Menu[] = [
+    {
+      label: "파일",
+      items: [
+        { label: "새 프로젝트", run: doNew },
+        { label: "열기…", key: "Ctrl+O", run: doOpen },
+        { label: "저장", key: "Ctrl+S", run: doSave },
+        { label: "다른 이름으로 저장…", key: "Ctrl+Shift+S", run: doSaveAs },
+        null,
+        { label: "예제 프로젝트 열기", run: doSample },
+        { label: "프로젝트 설정…", run: settings },
+        null,
+        { label: "끝내기", key: "Alt+F4", run: inTauri ? () => void getCurrentWindow().close() : undefined },
+      ],
+    },
+    {
+      label: "편집",
+      items: [
+        { label: "되돌리기", key: "Ctrl+Z", run: editing && past.length > 0 ? undo : undefined },
+        { label: "다시 하기", key: "Ctrl+Y", run: editing && future.length > 0 ? redo : undefined },
+        null,
+        { label: "잘라내기", key: "Ctrl+X", run: ed("cut") },
+        { label: "복사", key: "Ctrl+C", run: ed("copy") },
+        { label: "붙여넣기", key: "Ctrl+V", run: ed("paste") },
+        { label: "복제", key: "Ctrl+D", run: ed("dup") },
+        { label: "지우기", key: "Delete", run: ed("del") },
+        { label: "모두 고르기", key: "Ctrl+A", run: ed("selall") },
+        null,
+        { label: "맨 앞으로", key: "Ctrl+]", run: ed("front") },
+        { label: "맨 뒤로", key: "Ctrl+[", run: ed("back") },
+      ],
+    },
+    {
+      label: "보기",
+      items: [
+        { label: "작화", checked: mode === "draw", run: () => switchMode("draw") },
+        { label: "태그", checked: mode === "tags", run: () => switchMode("tags") },
+        { label: "실행", key: "F5", checked: mode === "run", run: () => switchMode("run") },
+        null,
+        { label: "화면에 맞춤", key: "F", run: ed("fit") },
+        null,
+        { label: "밝은 화면", checked: theme === "light", run: () => setTheme("light") },
+        { label: "어두운 화면", checked: theme === "dark", run: () => setTheme("dark") },
+      ],
+    },
+    {
+      label: "심볼",
+      items: [
+        { label: "심볼 고르기…", key: "7", run: ed("symbols") },
+        { label: "고른 그림으로 심볼 만들기…", run: ed("makesym") },
+      ],
+    },
+    {
+      label: "도움말",
+      items: [
+        { label: "단축키…", run: () => setDialog({ title: "단축키", wide: true, body: <Shortcuts />, ok: "닫기", onOk: () => {} }) },
+        { label: "NeoX View 정보…", run: () => setDialog({ title: "NeoX View", body: <p>버전 {APP_VERSION}<br /><span className="sub small">NeoX 감시 프로그램: 작화·태그·실행. NetHub 메모리 서버(TCP 7400)에 연결합니다.</span></p>, ok: "닫기", onOk: () => {} }) },
+      ],
+    },
+  ];
+
   return (
     <div className="app">
+      {/* Own caption, as in NeoX NetHub (the window has no system title bar). Close goes through the unsaved-changes check. */}
       <header className="caption" data-tauri-drag-region>
         <span className="brand" data-tauri-drag-region>NeoX <b>View</b></span>
-        <nav className="modes" role="tablist" aria-label="모드">
-          <button role="tab" aria-selected={mode === "draw"} className={`mode ${mode === "draw" ? "on" : ""}`} onClick={() => switchMode("draw")}>✎ 작화</button>
-          <button role="tab" aria-selected={mode === "tags"} className={`mode ${mode === "tags" ? "on" : ""}`} onClick={() => switchMode("tags")}># 태그</button>
-          <button role="tab" aria-selected={mode === "run"} className={`mode run ${mode === "run" ? "on" : ""}`} onClick={() => switchMode("run")} title="F5">▶ 실행</button>
-        </nav>
+        <span className="ver" data-tauri-drag-region>v{APP_VERSION}</span>
         <span className="proj" title={path ?? "아직 저장 안 함"} data-tauri-drag-region>{dirty ? "● " : ""}{project.name}</span>
         <span className="grow drag" data-tauri-drag-region />
-        <div className="filebtns">
-          <button className="btn sm" onClick={doNew}>새로</button>
-          <button className="btn sm" onClick={doOpen} title="Ctrl+O">열기</button>
-          <button className="btn sm" onClick={doSave} title="Ctrl+S">저장</button>
-          <button className="btn sm" onClick={doSaveAs} title="Ctrl+Shift+S">다른 이름</button>
-          <button className="btn sm" onClick={doSample} title="예제 수전설비 프로젝트">예제</button>
-          <button className="btn sm" onClick={settings}>설정</button>
-          <button className="btn sm" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} aria-label="밝기 바꾸기">{theme === "dark" ? "☀ 밝게" : "☾ 어둡게"}</button>
+        <div className="seg" role="group" aria-label="화면 밝기">
+          <button className={theme === "light" ? "on" : ""} onClick={() => setTheme("light")}>☀ 밝게</button>
+          <button className={theme === "dark" ? "on" : ""} onClick={() => setTheme("dark")}>☾ 어둡게</button>
         </div>
-        {/* Own caption buttons, as in NeoX NetHub (the window has no system title bar). Close goes through the unsaved-changes check. */}
         {inTauri && (
           <div className="winbtns">
             <button className="winbtn" title="최소화" aria-label="최소화" onClick={() => getCurrentWindow().minimize()}>
@@ -166,20 +225,71 @@ export default function App() {
         )}
       </header>
 
+      <div className="menurow">
+        <Menubar menus={menus} />
+        <span className="msep" />
+        <nav className="modes" role="tablist" aria-label="모드">
+          <button role="tab" aria-selected={mode === "draw"} className={`mode ${mode === "draw" ? "on" : ""}`} onClick={() => switchMode("draw")}>✎ 작화</button>
+          <button role="tab" aria-selected={mode === "tags"} className={`mode ${mode === "tags" ? "on" : ""}`} onClick={() => switchMode("tags")}># 태그</button>
+          <button role="tab" aria-selected={mode === "run"} className={`mode run ${mode === "run" ? "on" : ""}`} onClick={() => switchMode("run")} title="F5">▶ 실행</button>
+        </nav>
+        <span className="grow" />
+        <div className="filebtns">
+          <button className="btn sm" onClick={doOpen} title="열기 (Ctrl+O)">열기</button>
+          <button className="btn sm" onClick={doSave} title="저장 (Ctrl+S)">{dirty ? "● 저장" : "저장"}</button>
+          <button className="btn sm" onClick={settings}>설정</button>
+        </div>
+      </div>
+
       <main className="content">
         {mode === "draw" && <Editor key={gen} openDialog={setDialog} />}
         {mode === "tags" && <TagTable key={gen} openDialog={setDialog} />}
         {mode === "run" && <Runtime key={gen} project={project} openDialog={setDialog} />}
       </main>
 
-      <footer className="status">
-        <span>{mode === "run" ? "실행" : "편집"} · 화면 {project.pages.length} · 태그 {project.tags.length}</span>
-        <span className="grow" />
+      <footer className="status" role="status">
+        <span className={`st-mode ${mode === "run" ? "run" : ""}`}>{mode === "draw" ? "작화" : mode === "tags" ? "태그" : "실행"}</span>
+        <StatusHint />
         <span className="note">{note}</span>
-        <span className="sub">NetHub {project.server.host}:{project.server.port}</span>
+        <span className="grow" />
+        <span className="st-cell" title={path ?? "아직 파일로 저장하지 않았습니다"}>{dirty ? "● 저장 안 됨" : "저장됨"} · {path ? path.split(/[\\/]/).pop() : "새 파일"}</span>
+        <span className="st-cell">화면 {project.pages.length} · 태그 {project.tags.length} · 사용자 심볼 {project.symbols.length}</span>
+        <LinkStatus project={project} running={mode === "run"} />
       </footer>
       {dialog && <Dialog spec={dialog} close={() => setDialog(null)} />}
     </div>
+  );
+}
+
+function StatusHint() {
+  const hint = useHint();
+  return hint ? <span className="st-cell">{hint}</span> : null;
+}
+
+/** NetHub link in the status bar; on its own so live updates redraw only this. */
+function LinkStatus({ project, running }: { project: Project; running: boolean }) {
+  useLiveVersion();
+  const link = getLink();
+  const at = `${project.server.host}:${project.server.port}`;
+  const [cls, word] = !running ? ["", "대기"] : ({
+    idle: ["", "연결 안 함"], connecting: ["warn", "◌ 연결 중"], online: ["good", "● 연결됨"], offline: ["bad", "✕ 끊김"], sim: ["sim", "◆ 시뮬레이션"],
+  } as const)[link.state];
+  return <span className={`st-cell st-link ${cls}`} title={link.message || undefined}>NetHub {at} · {word}</span>;
+}
+
+function Shortcuts() {
+  const rows: [string, string][] = [
+    ["F5", "편집 ↔ 실행"], ["Ctrl+S / Ctrl+Shift+S", "저장 / 다른 이름으로 저장"], ["Ctrl+O", "열기"],
+    ["Ctrl+Z / Ctrl+Y", "되돌리기 / 다시 하기"], ["Ctrl+C / X / V / D", "복사 / 잘라내기 / 붙여넣기 / 복제"],
+    ["Delete", "지우기"], ["Ctrl+A", "모두 고르기"], ["화살표 (Shift = 10)", "미세 이동"],
+    ["Ctrl+] / Ctrl+[", "맨 앞 / 맨 뒤"], ["V R O L T", "선택 · 사각형 · 원 · 선 · 글씨"],
+    ["1 ~ 6", "값 표시 · 램프 · 차단기 · 막대 · 버튼 · 화면 이동"], ["7", "심볼 고르기"],
+    ["F", "화면에 맞춤"], ["Ctrl+휠 / Space+끌기", "확대 / 이동"], ["PageUp / PageDown", "실행 화면 넘기기"], ["Esc", "선택 풀기 · 창 닫기"],
+  ];
+  return (
+    <table className="keytable">
+      <tbody>{rows.map(([k, v]) => <tr key={k}><td><kbd>{k}</kbd></td><td>{v}</td></tr>)}</tbody>
+    </table>
   );
 }
 
