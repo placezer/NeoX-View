@@ -132,15 +132,15 @@ export default function App() {
 
   return (
     <div className="app">
-      <header className="caption">
-        <span className="brand">NeoX <b>View</b></span>
+      <header className="caption" data-tauri-drag-region>
+        <span className="brand" data-tauri-drag-region>NeoX <b>View</b></span>
         <nav className="modes" role="tablist" aria-label="모드">
           <button role="tab" aria-selected={mode === "draw"} className={`mode ${mode === "draw" ? "on" : ""}`} onClick={() => switchMode("draw")}>✎ 작화</button>
           <button role="tab" aria-selected={mode === "tags"} className={`mode ${mode === "tags" ? "on" : ""}`} onClick={() => switchMode("tags")}># 태그</button>
           <button role="tab" aria-selected={mode === "run"} className={`mode run ${mode === "run" ? "on" : ""}`} onClick={() => switchMode("run")} title="F5">▶ 실행</button>
         </nav>
-        <span className="proj" title={path ?? "아직 저장 안 함"}>{dirty ? "● " : ""}{project.name}</span>
-        <span className="grow" />
+        <span className="proj" title={path ?? "아직 저장 안 함"} data-tauri-drag-region>{dirty ? "● " : ""}{project.name}</span>
+        <span className="grow drag" data-tauri-drag-region />
         <div className="filebtns">
           <button className="btn sm" onClick={doNew}>새로</button>
           <button className="btn sm" onClick={doOpen} title="Ctrl+O">열기</button>
@@ -150,6 +150,20 @@ export default function App() {
           <button className="btn sm" onClick={settings}>설정</button>
           <button className="btn sm" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} aria-label="밝기 바꾸기">{theme === "dark" ? "☀ 밝게" : "☾ 어둡게"}</button>
         </div>
+        {/* Own caption buttons, as in NeoX NetHub (the window has no system title bar). Close goes through the unsaved-changes check. */}
+        {inTauri && (
+          <div className="winbtns">
+            <button className="winbtn" title="최소화" aria-label="최소화" onClick={() => getCurrentWindow().minimize()}>
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M5 12h14" /></svg>
+            </button>
+            <button className="winbtn" title="최대화" aria-label="최대화" onClick={() => getCurrentWindow().toggleMaximize()}>
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="1.5" /></svg>
+            </button>
+            <button className="winbtn close" title="닫기" aria-label="닫기" onClick={() => getCurrentWindow().close()}>
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+            </button>
+          </div>
+        )}
       </header>
 
       <main className="content">
