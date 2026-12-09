@@ -1,10 +1,11 @@
 // Run: npm test   (node --experimental-strip-types)
 import assert from "node:assert/strict";
 import {
-  align, alarmOf, checkFormula, compile, formatValue, newItem, newProject, newTag,
+  align, alarmOf, canBeShape, checkFormula, compile, formatValue, makeUserSymbol, newItem, newProject, newTag, ungroupUserSymbol,
   parseProject, rangesFor, subscribeRanges, tagValue, tagsFromCsv, tagsToCsv, toEng, toRaw, validateTags,
 } from "./logic.ts";
 import { decodeText, tagsFromAnyView } from "./anyview.ts";
+import { CATS, DRAWS, STDS, SYMBOLS, findSymbols, infoOf, symInfo, symTagKinds } from "./symbolList.ts";
 
 let n = 0;
 function test(name: string, f: () => void) {
@@ -167,6 +168,77 @@ test("subscribe ranges stay within the server limit", () => {
   assert.ok(r.every((x) => x.count <= 2000));
   // A port that is not a whole number is skipped (it would make the whole connect fail).
   assert.equal(rangesFor([newTag(0, { port: 1.5 }), newTag(1, { port: -1 })]).length, 0);
+});
+
+test("symbol catalogue", () => {
+  const ids = SYMBOLS.map((s) => s.id);
+  assert.equal(new Set(ids).size, ids.length, "ids are unique");
+  // Ids that older project files use must stay.
+  for (const id of ["tr", "tr3", "ct", "pt", "ds", "fuse", "la", "gnd", "relay", "motor", "gen", "cap", "load"]) assert.equal(symInfo(id).id, id);
+  for (const s of SYMBOLS) {
+    assert.ok((DRAWS as readonly string[]).includes(s.draw), `${s.id}: drawing ${s.draw}`);
+    assert.ok(s.std.length > 0 && s.std.every((x) => STDS.includes(x)), `${s.id}: standard`);
+    assert.ok(CATS.some((c) => c.id === s.cat), `${s.id}: category`);
+    assert.ok(s.w > 0 && s.h > 0 && s.name && !s.id.startsWith("u_"));
+    if (s.draw === "conv") assert.equal(s.mark.length, 2);
+  }
+  // every drawing and every standard is used
+  for (const d of DRAWS) assert.ok(SYMBOLS.some((s) => s.draw === d), `drawing ${d} unused`);
+  for (const std of STDS) assert.ok(findSymbols(std, "", "").length > 60, std);
+  assert.ok(SYMBOLS.length >= 140);
+  // search: abbreviations, device numbers, Korean names, standard and category filters
+  assert.equal(findSymbols("", "", "vcb")[0].id, "vcb");
+  assert.ok(findSymbols("", "", "ocgr").some((s) => s.id === "r51g"));
+  assert.ok(findSymbols("", "relay", "87").length >= 4);
+  assert.ok(findSymbols("", "", "영상 변류기").some((s) => s.id === "zct"));
+  assert.ok(findSymbols("ANSI", "sw", "").some((s) => s.id === "acb_ansi"));
+  assert.ok(!findSymbols("IEC", "sw", "").some((s) => s.id === "acb_ansi"));
+  assert.ok(findSymbols("KS", "", "ass").some((s) => s.id === "ass"));
+  assert.equal(findSymbols("", "", "없는심볼xyz").length, 0);
+  // tag behaviour
+  assert.deepEqual(symTagKinds(symInfo("vcb")), ["DI", "DO"]);
+  assert.deepEqual(symTagKinds(symInfo("r51")), ["DI"]);
+  assert.deepEqual(symTagKinds(symInfo("m_a")), ["AI", "AO"]);
+  assert.equal(symTagKinds(symInfo("tr")), undefined);
+  // unknown id (file from a newer version) falls back, and never reads Object.prototype
+  assert.equal(symInfo("no_such").id, "tr");
+  assert.equal(symInfo("constructor").id, "tr");
+});
+
+test("user symbols", () => {
+  const a = { ...newItem("line", 100, 200), w: 0, h: 60 };
+  const b = { ...newItem("line", 100, 260), w: 20, h: -40 };
+  const c = { ...newItem("symbol", 90, 180), sym: "cb", w: 40, h: 70 };
+  const def = makeUserSymbol([a, b, c], " 내 차단기 ", "sw", [{ when: "", tint: false }, { when: "off", tint: true }]);
+  assert.ok(def.id.startsWith("u_"));
+  assert.equal(def.name, "내 차단기");
+  assert.deepEqual([def.w, def.h], [40, 80]);
+  assert.deepEqual([def.shapes[0].x, def.shapes[0].y], [10, 20]);
+  assert.deepEqual([def.shapes[1].when, def.shapes[1].tint, def.shapes[2].when], ["off", true, ""]);
+  // without a state, the per-shape state options are dropped
+  assert.equal(makeUserSymbol([a], "x", "", [{ when: "on", tint: true }]).shapes[0].when, "");
+  const info = infoOf(def.id, [def]);
+  assert.equal(info.name, "내 차단기");
+  assert.deepEqual(symTagKinds(info), ["DI", "DO"]);
+  assert.equal(infoOf("u_gone", []).state, undefined);
+  // a user symbol cannot hold another user symbol
+  const placed = { ...newItem("symbol", 0, 0), sym: def.id, w: 80, h: 160 };
+  assert.equal(canBeShape(placed), false);
+  assert.equal(canBeShape(c), true);
+  assert.equal(canBeShape(newItem("button", 0, 0)), false);
+  // ungroup scales the shapes back onto the page
+  const parts = ungroupUserSymbol(placed, def);
+  assert.equal(parts.length, 3);
+  assert.deepEqual([parts[0].x, parts[0].y, parts[0].h], [20, 40, 120]);
+  assert.equal(parts[2].sym, "cb");
+  // survives save and open; broken entries are dropped; old files get an empty list
+  const p = { ...newProject(), symbols: [def, { id: "bad" }, null] };
+  const back = parseProject(JSON.stringify(p));
+  assert.equal(back.symbols.length, 1);
+  assert.deepEqual(back.symbols[0], def);
+  const old = JSON.parse(JSON.stringify(newProject()));
+  delete old.symbols;
+  assert.deepEqual(parseProject(JSON.stringify(old)).symbols, []);
 });
 
 console.log(`\n${n}개 시험 통과`);

@@ -1,5 +1,5 @@
 // NeoX View project model. Saved as JSON (`*.neoxv.json`).
-import type { SymKind } from "./symbols.tsx";
+import type { SymKind, SymStateKind } from "./symbolList.ts";
 
 // Tags sit on top of NetHub communication memory: port + memory kind + index.
 
@@ -93,9 +93,42 @@ export interface Item {
   /** lamp/breaker ON and OFF colors ("" = theme default) */
   onColor: string;
   offColor: string;
-  /** symbol: which single-line diagram symbol (see symbols.tsx) */
+  /** symbol: which single-line diagram symbol (symbolList.ts), or the id of a user symbol ("u_...") */
   sym: SymKind;
   locked: boolean;
+}
+
+/** One shape of a user symbol, in the symbol's own box (0,0 .. w,h). */
+export interface UserShape {
+  type: "rect" | "ellipse" | "line" | "text" | "symbol";
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rot: number;
+  fill: string;
+  stroke: string;
+  sw: number;
+  text: string;
+  fontSize: number;
+  color: string;
+  /** library symbol, when type is "symbol" */
+  sym: SymKind;
+  /** shown always (""), only while the tag is 1 ("on") or only while it is 0 ("off") */
+  when: "" | "on" | "off";
+  /** takes the state color (closed/open, running/stopped, operated) */
+  tint: boolean;
+}
+
+/** Symbol drawn by the user from basic shapes; kept in the project file. */
+export interface UserSymbol {
+  id: string;
+  name: string;
+  w: number;
+  h: number;
+  /** how a tag changes it ("" = drawing only) */
+  state: SymStateKind | "";
+  shapes: UserShape[];
 }
 
 export interface Page {
@@ -121,6 +154,8 @@ export interface Project {
   tags: Tag[];
   pages: Page[];
   start: string;
+  /** user symbols, made in the editor */
+  symbols: UserSymbol[];
 }
 
 export interface Live {

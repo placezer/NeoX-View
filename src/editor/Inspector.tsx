@@ -1,11 +1,11 @@
 // Property panel: page (nothing selected), one item, or several items.
 import { useMemo, useState } from "react";
 import type { ButtonAction, Item, Page, Project, Tag, TagKind } from "../types.ts";
-import { align, type Align } from "../logic.ts";
+import { align, canBeShape, ungroupUserSymbol, type Align } from "../logic.ts";
 import { edit } from "../store.ts";
 import { updateItems } from "./Canvas.tsx";
 import { ColorField, Field, NumField } from "../ui.tsx";
-import { SYM_INFO, SYMBOLS, type SymKind } from "../symbols.tsx";
+import { CATS, SYMBOLS, infoOf, isUserSym, symTagKinds, type SymStateKind } from "../symbols.tsx";
 
 const TYPE_NAME: Record<Item["type"], string> = {
   rect: "사각형", ellipse: "원", line: "선", text: "글씨", value: "값 표시", lamp: "램프",
@@ -50,13 +50,15 @@ interface Props {
   project: Project;
   page: Page;
   sel: Set<string>;
+  setSel: (s: Set<string>) => void;
+  makeSymbol: () => void;
 }
 
-export function Inspector({ project, page, sel }: Props) {
+export function Inspector({ project, page, sel, setSel, makeSymbol }: Props) {
   const items = page.items.filter((i) => sel.has(i.id));
   if (items.length === 0) return <PageProps project={project} page={page} />;
-  if (items.length > 1) return <MultiProps page={page} items={items} sel={sel} />;
-  return <ItemProps project={project} page={page} it={items[0]} />;
+  if (items.length > 1) return <MultiProps page={page} items={items} sel={sel} makeSymbol={makeSymbol} />;
+  return <ItemProps project={project} page={page} it={items[0]} setSel={setSel} makeSymbol={makeSymbol} />;
 }
 
 function PageProps({ project, page }: { project: Project; page: Page }) {
@@ -80,7 +82,7 @@ function PageProps({ project, page }: { project: Project; page: Page }) {
   );
 }
 
-function MultiProps({ page, items, sel }: { page: Page; items: Item[]; sel: Set<string> }) {
+function MultiProps({ page, items, sel, makeSymbol }: { page: Page; items: Item[]; sel: Set<string>; makeSymbol: () => void }) {
   const doAlign = (a: Align) => updateItems(page.id, (list) => align(list, sel, a));
   const setAll = (p: Partial<Item>, key: string) => updateItems(page.id, (list) => list.map((i) => (sel.has(i.id) ? { ...i, ...p } : i)), `multi${key}`);
   const A: [Align, string][] = [["left", "왼쪽"], ["hcenter", "가로 가운데"], ["right", "오른쪽"], ["top", "위"], ["vcenter", "세로 가운데"], ["bottom", "아래"], ["hspace", "가로 간격 같게"], ["vspace", "세로 간격 같게"]];
@@ -95,30 +97,72 @@ function MultiProps({ page, items, sel }: { page: Page; items: Item[]; sel: Set<
       <ColorField label="채움색" value="" onChange={(v) => setAll({ fill: v }, "fill")} placeholder="한꺼번에 바꾸기" />
       <ColorField label="선 색" value="" onChange={(v) => setAll({ stroke: v }, "stroke")} placeholder="한꺼번에 바꾸기" />
       <NumField label="글자 크기" value={items[0].fontSize} min={6} max={200} onChange={(v) => setAll({ fontSize: v }, "fs")} />
+      <MakeSymbolButton items={items} makeSymbol={makeSymbol} />
     </div>
   );
 }
 
-function ItemProps({ project, page, it }: { project: Project; page: Page; it: Item }) {
+/** Registers the selected drawing as a user symbol (the symbol maker). */
+function MakeSymbolButton({ items, makeSymbol }: { items: Item[]; makeSymbol: () => void }) {
+  const ok = items.every(canBeShape);
+  return (
+    <>
+      <button className="btn sm" onClick={makeSymbol} disabled={!ok}>＋ 고른 그림으로 심볼 만들기…</button>
+      {!ok && <p className="sub small">심볼로 만들 수 있는 것은 사각형·원·선·글씨·라이브러리 심볼입니다.</p>}
+    </>
+  );
+}
+
+const STATE_HINT: Record<SymStateKind, string> = {
+  sw: "DI/DO 태그 1 = 투입, 0 = 개방. 쓰기 주소가 있으면 실행 화면에서 눌러 조작합니다(확인창).",
+  trip: "DI 태그가 1이면 “동작”. 태그의 ON 경보를 켜면 경보로도 올라갑니다.",
+  run: "DI/DO 태그 1 = 운전(빨강), 0 = 정지(초록).",
+  lamp: "DI/DO 태그 1 = 켜짐. 태그의 ON/OFF 글씨가 아래에 나옵니다.",
+  sel: "DI/DO 태그 1 = 왼쪽(1측), 0 = 오른쪽(2측). 태그의 ON/OFF 글씨(예: 상용/예비)가 나옵니다.",
+  val: "AI/AO 태그 값을 심볼 아래에 단위와 함께 보여 줍니다.",
+};
+
+function ItemProps({ project, page, it, setSel, makeSymbol }: { project: Project; page: Page; it: Item; setSel: (s: Set<string>) => void; makeSymbol: () => void }) {
+  const info = it.type === "symbol" ? infoOf(it.sym, project.symbols) : null;
+  const userDef = it.type === "symbol" && isUserSym(it.sym) ? project.symbols.find((u) => u.id === it.sym) : undefined;
+  const ungroup = () => {
+    if (!userDef) return;
+    const parts = ungroupUserSymbol(it, userDef);
+    updateItems(page.id, (list) => list.flatMap((i) => (i.id === it.id ? parts : [i])));
+    setSel(new Set(parts.map((p) => p.id)));
+  };
   const set = (p: Partial<Item>, key: string) => updateItems(page.id, (list) => list.map((i) => (i.id === it.id ? { ...i, ...p } : i)), `it${it.id}${key}`);
-  const kinds = it.type === "symbol" ? (it.sym === "ds" ? (["DI", "DO"] as TagKind[]) : it.sym === "relay" ? (["DI"] as TagKind[]) : undefined) : KINDS_FOR[it.type];
+  const kinds: TagKind[] | undefined = info ? symTagKinds(info) : KINDS_FOR[it.type];
   const tag = project.tags.find((t) => t.id === it.tag);
   return (
     <div className="insp">
-      <h3>{it.type === "symbol" ? SYM_INFO[it.sym]?.name ?? TYPE_NAME.symbol : TYPE_NAME[it.type]}</h3>
-      {it.type === "symbol" && (
+      <h3>{info ? info.name : TYPE_NAME[it.type]}</h3>
+      {info && (
         <Field label="심볼">
           <select className="input" value={it.sym} onChange={(e) => {
-            const s = SYM_INFO[e.target.value as SymKind];
-            set({ sym: s.id, ...(s.state ? {} : { tag: null }) }, "sym");
+            const s = infoOf(e.target.value, project.symbols);
+            // Keep the tag only when the new symbol can show that kind of tag.
+            const keep = tag && symTagKinds(s)?.includes(tag.kind);
+            set({ sym: s.id, ...(keep ? {} : { tag: null }) }, "sym");
           }}>
-            {SYMBOLS.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            {project.symbols.length > 0 && (
+              <optgroup label="사용자">
+                {project.symbols.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+              </optgroup>
+            )}
+            {userDef === undefined && isUserSym(it.sym) && <option value={it.sym}>{info.name}</option>}
+            {CATS.map((c) => (
+              <optgroup key={c.id} label={c.name}>
+                {SYMBOLS.filter((s) => s.cat === c.id).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </optgroup>
+            ))}
           </select>
-          {!SYM_INFO[it.sym]?.state && <p className="sub small">그림만 있는 심볼입니다. 단로기와 계전기는 태그를 연결하면 상태가 바뀝니다.</p>}
-          {it.sym === "ds" && <p className="sub small">DI/DO 태그 1 = 투입, 0 = 개방. 쓰기 주소가 있으면 실행 화면에서 눌러 조작합니다(확인창).</p>}
-          {it.sym === "relay" && <p className="sub small">DI 태그가 1이면 “동작”. 태그의 ON 경보를 켜면 경보로도 올라갑니다.</p>}
+          {info.std.length > 0 && <p className="sub small">표준: {info.std.join(" · ")}</p>}
+          <p className="sub small">{info.state ? STATE_HINT[info.state] : "그림만 있는 심볼입니다. 차단기·개폐기·계전기·계기·전동기 같은 심볼은 태그를 연결하면 상태가 바뀝니다."}</p>
+          {userDef && <button className="btn sm" onClick={ungroup} title="이 심볼을 도형으로 되돌려 고칠 수 있게 합니다">도형으로 풀기</button>}
         </Field>
       )}
+      {!info && canBeShape(it) && <MakeSymbolButton items={[it]} makeSymbol={makeSymbol} />}
       <div className="row2">
         <NumField label="X" value={it.x} onChange={(v) => set({ x: v }, "x")} />
         <NumField label="Y" value={it.y} onChange={(v) => set({ y: v }, "y")} />
@@ -135,7 +179,7 @@ function ItemProps({ project, page, it }: { project: Project; page: Page; it: It
       )}
 
       {(it.type === "text" || it.type === "button" || it.type === "link" || it.type === "lamp" || it.type === "breaker" || it.type === "bar" || it.type === "symbol") && (
-        <Field label={it.type === "text" ? "글씨" : it.type === "button" ? "버튼 글씨" : it.type === "symbol" && it.sym === "relay" ? "계전기 번호 (예: 51, OCGR)" : "이름표"}>
+        <Field label={it.type === "text" ? "글씨" : it.type === "button" ? "버튼 글씨" : info?.inner ? "안쪽 글씨 (예: 51, OCGR, 52)" : "이름표"}>
           <input className="input" value={it.text} onChange={(e) => set({ text: e.target.value }, "text")} />
         </Field>
       )}

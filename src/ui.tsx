@@ -61,6 +61,8 @@ export interface DialogSpec {
   input?: { value: string; label: string };
   ok: string;
   danger?: boolean;
+  /** wider box for forms with a table */
+  wide?: boolean;
   onOk: (input: string) => void | Promise<void>;
 }
 
@@ -82,7 +84,7 @@ export function Dialog({ spec, close }: { spec: DialogSpec; close: () => void })
   };
   return (
     <div className="modal-back" onKeyDown={(e) => { if (e.key === "Escape") close(); }}>
-      <div className="modal" role="dialog" aria-modal="true" aria-label={spec.title}>
+      <div className={`modal ${spec.wide ? "wide" : ""}`} role="dialog" aria-modal="true" aria-label={spec.title}>
         <h3>{spec.title}</h3>
         <div className="modal-body">{spec.body}</div>
         {spec.input && (

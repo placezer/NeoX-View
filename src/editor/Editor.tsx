@@ -6,7 +6,8 @@ import { edit, redo, undo, useStore } from "../store.ts";
 import { Canvas, isTyping, updateItems, type Tool } from "./Canvas.tsx";
 import { Inspector } from "./Inspector.tsx";
 import type { DialogSpec } from "../ui.tsx";
-import { drawSymbol, SYM_INFO, SYMBOLS } from "../symbols.tsx";
+import { infoOf } from "../symbols.tsx";
+import { SymbolPalette, symbolMakerDialog } from "./SymbolPalette.tsx";
 
 const TOOLS: { id: Tool; label: string; key: string; icon: string }[] = [
   { id: "select", label: "선택", key: "V", icon: "↖" },
@@ -30,7 +31,7 @@ export function Editor({ openDialog }: { openDialog: (d: DialogSpec) => void }) 
   const page = project.pages.find((p) => p.id === pageId) ?? project.pages[0];
   const [tool, setTool] = useState<Tool>("select");
   const [symOpen, setSymOpen] = useState(false);
-  const curSym = tool.startsWith("sym:") ? SYM_INFO[tool.slice(4) as keyof typeof SYM_INFO] : null;
+  const curSym = tool.startsWith("sym:") ? infoOf(tool.slice(4), project.symbols) : null;
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [grid, setGrid] = useState(10);
   const [snap, setSnap] = useState(true);
@@ -91,7 +92,7 @@ export function Editor({ openDialog }: { openDialog: (d: DialogSpec) => void }) 
       if (ctrl) return;
       if (k === "Delete" || k === "Backspace") { delSel(); return; }
       if (k === "Escape") { setSel(new Set()); setTool("select"); setSymOpen(false); return; }
-      if (k === "7") { setSymOpen((o) => !o); return; }
+      if (k === "7") { e.preventDefault(); setSymOpen((o) => !o); return; }
       if (k.startsWith("Arrow") && sel.size) {
         e.preventDefault();
         const s = e.shiftKey ? 10 : 1;
@@ -105,6 +106,13 @@ export function Editor({ openDialog }: { openDialog: (d: DialogSpec) => void }) 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
+
+  const makeSymbol = () => {
+    const items = page.items.filter((i) => sel.has(i.id));
+    if (items.length === 0) return;
+    setSymOpen(false);
+    openDialog(symbolMakerDialog(page.id, items, (placed) => { if (placed) setSel(new Set([placed])); }));
+  };
 
   const addPage = () => {
     const p = newPage(project.pages.length + 1);
@@ -162,18 +170,12 @@ export function Editor({ openDialog }: { openDialog: (d: DialogSpec) => void }) 
           ))}
           <span className="sympick">
             <button className={`tool ${curSym ? "on" : ""}`} onClick={() => setSymOpen((o) => !o)} title="전력 심볼 (7)" aria-expanded={symOpen} aria-haspopup="true">
-              <span className="ti">⏚</span><span className="tl">{curSym ? curSym.name.split(" ")[0] : "심볼"} ▾</span>
+              <span className="ti">⏚</span><span className="tl">{curSym ? curSym.name.split(" ").slice(0, 2).join(" ") : "심볼"} ▾</span>
             </button>
             {symOpen && (
-              <div className="sympalette" role="menu" aria-label="전력 심볼">
-                {SYMBOLS.map((s) => (
-                  <button key={s.id} role="menuitem" className={`symbtn ${tool === `sym:${s.id}` ? "on" : ""}`}
-                    onClick={() => { setTool(`sym:${s.id}`); setSymOpen(false); }} title={`${s.name} — 화면을 눌러 놓기`}>
-                    <svg viewBox={`-6 -4 ${s.w + 12} ${s.h + 8}`} width="34" height="40" aria-hidden="true">{drawSymbol(s.id, 0, 0, s.w, s.h, null, s.id === "relay" ? "51" : "")}</svg>
-                    <span>{s.name}</span>
-                  </button>
-                ))}
-              </div>
+              <SymbolPalette project={project} tool={tool} openDialog={openDialog} close={() => setSymOpen(false)}
+                pick={(id) => { setTool(`sym:${id}`); setSymOpen(false); }}
+                selected={page.items.filter((i) => sel.has(i.id))} makeSymbol={makeSymbol} />
             )}
           </span>
           <span className="tsep" />
@@ -191,12 +193,12 @@ export function Editor({ openDialog }: { openDialog: (d: DialogSpec) => void }) 
           </select>
           <button className="btn sm" onClick={() => setFit((f) => f + 1)} title="화면에 맞춤 (F)">{Math.round(zoom * 100)}%</button>
         </div>
-        <Canvas page={page} tags={tags} pageName={pageName} tool={tool} setTool={setTool} sel={sel} setSel={setSel}
+        <Canvas page={page} tags={tags} syms={project.symbols} pageName={pageName} tool={tool} setTool={setTool} sel={sel} setSel={setSel}
           grid={grid} snap={snap} zoom={zoom} setZoom={setZoom} fitSignal={fit} />
       </section>
 
       <aside className="inspector" aria-label="속성">
-        <Inspector project={project} page={page} sel={sel} />
+        <Inspector project={project} page={page} sel={sel} setSel={setSel} makeSymbol={makeSymbol} />
       </aside>
     </div>
   );

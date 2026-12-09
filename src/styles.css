@@ -199,6 +199,10 @@ select.input { padding: 4px 6px; }
 .sym-bad { stroke: var(--warn); stroke-dasharray: 4 3; }
 .sym-alarm { stroke: var(--hmi-alarm); stroke-width: 3.5; }
 .sym-hit { fill: transparent; stroke: none; }
+.sym-bus { stroke-width: 5; stroke-linecap: butt; }
+.sym-val { fill: var(--hmi-text); font-weight: 600; }
+.sym-val-alarm { fill: var(--hmi-alarm); }
+.usym-bad { opacity: 0.55; }
 .brk-text { font-size: 13px; font-weight: 700; }
 .bar-frame { fill: var(--hmi-box); stroke: var(--hmi-box-line); }
 .bar-fill { fill: var(--hmi-bar); }
@@ -272,9 +276,32 @@ select.cell { width: auto; }
 }
 
 /* symbol palette */
-.sympick { position: relative; display: inline-flex; }
-.sympalette { position: absolute; top: calc(100% + 4px); left: 0; z-index: 30; display: grid; grid-template-columns: repeat(3, 120px); gap: 4px; padding: 8px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-card); box-shadow: 0 8px 24px #0006; }
-.symbtn { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--text); font-size: 12px; text-align: left; cursor: pointer; }
-.symbtn:hover, .symbtn:focus-visible { background: var(--panel-2); border-color: var(--border); }
+/* the palette hangs from the toolbar, not the button, so it never runs off the right edge */
+.toolbar { position: relative; }
+.sympick { display: inline-flex; }
+.sympalette { position: absolute; top: calc(100% + 4px); left: 8px; z-index: 30; display: flex; flex-direction: column; gap: 8px; width: min(760px, 92vw); padding: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-card); box-shadow: 0 8px 24px #0006; }
+.symfind { display: flex; gap: 8px; align-items: center; }
+.symfind .input { flex: 1; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chip { padding: 2px 9px; border: 1px solid var(--border); border-radius: 999px; background: none; color: var(--sub); font-size: 12px; cursor: pointer; white-space: nowrap; }
+.chip:hover, .chip:focus-visible { color: var(--text); background: var(--panel-2); }
+.chip.on { color: var(--text); border-color: var(--accent); background: var(--panel-2); }
+.symgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 4px; max-height: min(56vh, 520px); overflow-y: auto; align-content: start; }
+.symbtn { display: flex; align-items: stretch; border: 1px solid transparent; border-radius: 6px; }
+.symbtn:hover, .symbtn:focus-within { background: var(--panel-2); border-color: var(--border); }
 .symbtn.on { border-color: var(--accent); }
-.symbtn svg { flex: none; background: var(--hmi-page); border-radius: 4px; }
+.symgo { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 4px 6px; border: 0; background: none; color: var(--text); font-size: 12px; text-align: left; cursor: pointer; }
+.symgo svg { flex: none; background: var(--hmi-page); border-radius: 4px; }
+.symname { min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.symname small { color: var(--sub); font-size: 10.5px; }
+.symdel { border: 0; background: none; color: var(--sub); cursor: pointer; padding: 0 6px; font-size: 14px; }
+.symdel:hover { color: var(--up); }
+.symnone { grid-column: 1 / -1; padding: 12px 4px; }
+.symfoot { display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--border); padding-top: 8px; }
+/* symbol maker */
+.maker { display: flex; flex-direction: column; gap: 8px; }
+.makerviews { display: flex; gap: 12px; justify-content: center; }
+.makerview { margin: 0; text-align: center; }
+.makerview svg { background: var(--hmi-page); border-radius: 6px; }
+.makertable { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.makertable th, .makertable td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--border); }

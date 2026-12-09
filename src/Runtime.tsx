@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Item, Project, Tag } from "./types.ts";
 import { alarmOf, formatValue } from "./logic.ts";
 import { renderItem, type RenderCtx } from "./render.tsx";
+import { infoOf } from "./symbols.tsx";
 import { connectHub, disconnect, getLink, liveOf, startSim, useLiveVersion, writeTag } from "./hub.ts";
 import type { DialogSpec } from "./ui.tsx";
 
@@ -71,7 +72,7 @@ export function Runtime({ project, openDialog }: { project: Project; openDialog:
     }
     const cur = lv.value === 1 ? 1 : 0;
     const target = it.action === "on" ? 1 : it.action === "off" ? 0 : cur ? 0 : 1;
-    const isBreaker = it.type === "breaker" || (it.type === "symbol" && it.sym === "ds");
+    const isBreaker = it.type === "breaker" || (it.type === "symbol" && infoOf(it.sym, project.symbols).state === "sw");
     const word = isBreaker ? (target ? "투입" : "개방") : target ? tag.onText || "ON" : tag.offText || "OFF";
     const run = () => doWrite(tag, target, word).catch(() => {});
     // A toggle from an unknown state (no good value) is a guess: always ask first.
@@ -91,7 +92,7 @@ export function Runtime({ project, openDialog }: { project: Project; openDialog:
     } else run();
   };
 
-  const ctx: RenderCtx = { tags, pageName, live: liveOf, onAction };
+  const ctx: RenderCtx = { tags, pageName, live: liveOf, onAction, syms: project.symbols };
 
   const alarms = project.tags
     .map((t) => ({ t, lv: liveOf(t) }))

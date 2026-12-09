@@ -1,7 +1,8 @@
 // Pure functions (no React, no Tauri): scaling, formulas, memory ranges, formatting.
 // Tested by `npm test` (src/logic.test.ts).
 
-import type { Item, ItemType, MemKind, Page, Project, Scale, Tag, WriteKind } from "./types.ts";
+import type { Item, ItemType, MemKind, Page, Project, Scale, Tag, UserShape, UserSymbol, WriteKind } from "./types.ts";
+import { isUserSym, type SymStateKind } from "./symbolList.ts";
 
 let seq = 0;
 export function uid(prefix: string): string {
@@ -338,6 +339,7 @@ export function newProject(): Project {
     tags: [],
     pages: [p],
     start: p.id,
+    symbols: [],
   };
 }
 
@@ -361,7 +363,61 @@ export function parseProject(text: string): Project {
     tags: (o.tags ?? []).map((t, i) => ({ ...newTag(i), ...t, scale: { ...newScale(), ...(t.scale ?? {}) } })),
     pages,
     start: pages.some((p) => p.id === o.start) ? (o.start as string) : pages[0].id,
+    symbols: (Array.isArray(o.symbols) ? o.symbols : [])
+      .filter((u) => u && typeof u.id === "string" && isUserSym(u.id) && Array.isArray(u.shapes))
+      .map((u) => ({
+        id: u.id, name: String(u.name ?? "사용자 심볼"), w: Number(u.w) > 0 ? Number(u.w) : 60, h: Number(u.h) > 0 ? Number(u.h) : 60,
+        state: u.state || "",
+        shapes: u.shapes.filter((s) => s && SHAPE_TYPES.includes(s.type)).map((s) => ({ ...newShape(newItem(s.type, 0, 0)), ...s })),
+      })),
   };
+}
+
+// ---------------------------------------------------------------- user symbols
+
+const SHAPE_TYPES: ItemType[] = ["rect", "ellipse", "line", "text", "symbol"];
+
+/** Items that can go into a user symbol: basic shapes and library symbols (not other user symbols). */
+export function canBeShape(it: Item): boolean {
+  return SHAPE_TYPES.includes(it.type) && !(it.type === "symbol" && isUserSym(it.sym));
+}
+
+function newShape(it: Item): UserShape {
+  return {
+    type: it.type as UserShape["type"], x: it.x, y: it.y, w: it.w, h: it.h, rot: it.rot,
+    fill: it.fill, stroke: it.stroke, sw: it.sw, text: it.text, fontSize: it.fontSize, color: it.color,
+    sym: it.sym, when: "", tint: false,
+  };
+}
+
+/**
+ * Makes a user symbol from drawn items: their bounding box becomes the symbol's box.
+ * `opts[i]` says when item i is shown and whether it takes the state color.
+ */
+export function makeUserSymbol(items: Item[], name: string, state: SymStateKind | "", opts: { when: UserShape["when"]; tint: boolean }[] = []): UserSymbol {
+  const b = bounds(items) ?? { x: 0, y: 0, w: 60, h: 60 };
+  return {
+    id: uid("u_"),
+    name: name.trim(),
+    w: Math.max(1, b.w),
+    h: Math.max(1, b.h),
+    state,
+    shapes: items.map((it, i) => ({
+      ...newShape(it), x: it.x - b.x, y: it.y - b.y,
+      when: state ? opts[i]?.when ?? "" : "", tint: state ? opts[i]?.tint ?? false : false,
+    })),
+  };
+}
+
+/** Turns a placed user symbol back into separate items (to change it and save it again). */
+export function ungroupUserSymbol(it: Item, def: UserSymbol): Item[] {
+  const kx = it.w / def.w;
+  const ky = it.h / def.h;
+  return def.shapes.map((s) => ({
+    ...newItem(s.type, 0, 0),
+    x: it.x + s.x * kx, y: it.y + s.y * ky, w: s.w * kx, h: s.h * ky, rot: s.rot,
+    fill: s.fill, stroke: s.stroke, sw: s.sw, text: s.text, fontSize: s.fontSize, color: s.color, sym: s.sym,
+  }));
 }
 
 // ---------------------------------------------------------------- CSV (Excel compatible)

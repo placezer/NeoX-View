@@ -2,13 +2,15 @@
 // High-performance HMI rules: calm gray by default; color only for state/abnormal,
 // always with a text or symbol so color is never the only cue.
 import type { CSSProperties, ReactNode } from "react";
-import type { Item, Live, Tag } from "./types.ts";
+import type { Item, Live, Tag, UserShape, UserSymbol } from "./types.ts";
 import { alarmOf, formatValue } from "./logic.ts";
-import { drawSymbol, SYM_INFO } from "./symbols.tsx";
+import { drawSymbol, infoOf, isUserSym, type SymState, type SymStateKind } from "./symbols.tsx";
 
 export interface RenderCtx {
   tags: Map<string, Tag>;
   pageName: (id: string | null) => string;
+  /** user symbols of the project */
+  syms?: UserSymbol[];
   /** live value of a tag; absent in the editor */
   live?: (tag: Tag | undefined) => Live;
   onAction?: (item: Item) => void;
@@ -124,17 +126,30 @@ export function renderItem(it: Item, ctx: RenderCtx): ReactNode {
     }
 
     case "symbol": {
-      const info = SYM_INFO[it.sym] ?? SYM_INFO.tr;
-      const st = run && info.state && tag
-        ? { on: lv?.value === 1 ? true : lv?.value === 0 ? false : null, bad: !!bad, alarm: !!(lv && alarmOf(tag, lv.value)) }
+      const info = infoOf(it.sym, ctx.syms);
+      const kind = info.state;
+      const val = kind === "val";
+      const st: SymState | null = run && kind && !val && tag
+        ? {
+            on: lv?.value === 1 ? true : lv?.value === 0 ? false : null, bad: !!bad,
+            alarm: !!(lv && alarmOf(tag, lv.value)), words: [tag.onText, tag.offText],
+          }
         : null;
-      const canAct = !!(ctx.onAction && info.state && it.sym === "ds" && tag?.write);
+      const canAct = !!(ctx.onAction && kind === "sw" && tag?.write);
+      const user = isUserSym(it.sym);
+      const def = user ? ctx.syms?.find((u) => u.id === it.sym) : undefined;
+      const al = val && run && tag && lv ? alarmOf(tag, lv.value) : null;
       return frame(
         it,
         <>
           <rect x={x} y={y} width={w} height={h} className="sym-hit" />
-          {drawSymbol(info.id, x, y, w, h, st, it.text)}
-          {it.sym !== "relay" && it.text && <text x={x + w + 4} y={y + 12} className="item-cap">{it.text}</text>}
+          {user ? drawUserSymbol(def, x, y, w, h, st) : drawSymbol(info.id, x, y, w, h, st, it.text)}
+          {!info.inner && it.text && <text x={x + w + 4} y={y + 12} className="item-cap">{it.text}</text>}
+          {val && run && tag && (
+            <text x={cx} y={y + h + 14} textAnchor="middle" className={`item-cap sym-val ${al ? "sym-val-alarm" : ""}`}>
+              {bad ? "? " : ""}{al ? (al === "hi" ? "▲ " : al === "lo" ? "▼ " : "! ") : ""}{formatValue(tag, lv?.value ?? null)}{tag.unit ? ` ${tag.unit}` : ""}
+            </text>
+          )}
         </>,
         {
           className: canAct ? "clickable" : undefined,
@@ -185,4 +200,58 @@ export function renderItem(it: Item, ctx: RenderCtx): ReactNode {
       );
     }
   }
+}
+
+const STATE_WORDS: Partial<Record<SymStateKind, [string, string]>> = {
+  sw: ["투입", "개방"], run: ["운전", "정지"], trip: ["동작", "정상"],
+};
+
+/** Color a tinted shape takes for the state; undefined = its own color. */
+function tintOf(kind: SymStateKind | "", st: SymState | null): string | undefined {
+  if (!st || st.bad || st.on === null) return undefined;
+  if (kind === "sw" || kind === "run") return st.on ? "var(--hmi-closed)" : "var(--hmi-open)";
+  if (kind === "trip") return st.on ? "var(--hmi-alarm)" : undefined;
+  if (kind === "lamp") return st.on ? "var(--hmi-on)" : "var(--hmi-off)";
+  return undefined;
+}
+
+function shapeEl(s: UserShape, key: number, tint: string | undefined, st: SymState | null): ReactNode {
+  const cx = s.x + s.w / 2;
+  const cy = s.y + s.h / 2;
+  const tf = s.rot ? `rotate(${s.rot} ${cx} ${cy})` : undefined;
+  const fill = tint && s.fill ? tint : s.fill || "none";
+  const stroke = tint && (s.stroke || !s.fill) ? tint : s.stroke || "none";
+  switch (s.type) {
+    case "rect":
+      return <rect key={key} transform={tf} x={s.x} y={s.y} width={s.w} height={s.h} rx={2} style={{ fill, stroke, strokeWidth: s.sw }} />;
+    case "ellipse":
+      return <ellipse key={key} transform={tf} cx={cx} cy={cy} rx={Math.abs(s.w / 2)} ry={Math.abs(s.h / 2)} style={{ fill, stroke, strokeWidth: s.sw }} />;
+    case "line":
+      return <line key={key} transform={tf} x1={s.x} y1={s.y} x2={s.x + s.w} y2={s.y + s.h} style={{ stroke: tint || s.stroke || "var(--hmi-line)", strokeWidth: s.sw, strokeLinecap: "round" }} />;
+    case "text":
+      return <text key={key} transform={tf} x={s.x + 4} y={cy} dominantBaseline="central" style={{ fill: tint || s.color || "var(--hmi-text)", fontSize: s.fontSize }}>{s.text}</text>;
+    case "symbol":
+      // A library symbol inside follows the state only when it is marked to.
+      return <g key={key} transform={tf}>{drawSymbol(s.sym, s.x, s.y, s.w, s.h, s.tint && st ? { ...st, words: undefined } : null, s.text)}</g>;
+  }
+}
+
+/** A user symbol stretched into the box. Without a live state the "0" drawing is shown. */
+export function drawUserSymbol(def: UserSymbol | undefined, x: number, y: number, w: number, h: number, st: SymState | null): ReactNode {
+  if (!def) {
+    return <><rect x={x} y={y} width={w} height={h} className="sym sym-bad" /><text x={x + w / 2} y={y + h / 2} textAnchor="middle" dominantBaseline="central" className="item-cap">?</text></>;
+  }
+  const on = st?.on === true;
+  const tint = tintOf(def.state, st);
+  // A library symbol inside that follows the state already writes the state word.
+  const inner = def.shapes.some((s) => s.type === "symbol" && s.tint);
+  const words = def.state === "lamp" || def.state === "sel" ? st?.words : def.state ? STATE_WORDS[def.state] : undefined;
+  return (
+    <>
+      <g transform={`translate(${x} ${y}) scale(${w / def.w} ${h / def.h})`} className={st?.bad ? "usym-bad" : undefined}>
+        {def.shapes.filter((s) => !s.when || (s.when === "on") === on).map((s, i) => shapeEl(s, i, s.tint ? tint : undefined, st))}
+      </g>
+      {st && words && !inner && <text x={x + w / 2} y={y + h + 14} textAnchor="middle" className="item-cap">{st.bad || st.on === null ? "?" : on ? words[0] || "ON" : words[1] || "OFF"}</text>}
+    </>
+  );
 }

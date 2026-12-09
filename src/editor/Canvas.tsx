@@ -1,7 +1,7 @@
 // Drawing canvas: select, move, resize, draw, marquee, zoom and pan. SVG in page units.
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Item, ItemType, Page, Tag } from "../types.ts";
-import { SYM_INFO, type SymKind } from "../symbols.tsx";
+import type { Item, ItemType, Page, Tag, UserSymbol } from "../types.ts";
+import { infoOf, type SymKind } from "../symbols.tsx";
 import { bounds, newItem } from "../logic.ts";
 import { edit } from "../store.ts";
 import { renderItem, type RenderCtx } from "../render.tsx";
@@ -11,6 +11,7 @@ export type Tool = "select" | ItemType | `sym:${SymKind}`;
 interface Props {
   page: Page;
   tags: Map<string, Tag>;
+  syms: UserSymbol[];
   pageName: (id: string | null) => string;
   tool: Tool;
   setTool: (t: Tool) => void;
@@ -189,8 +190,8 @@ export function Canvas(props: Props) {
     if (drag.kind === "draw") {
       let base = newItem(drag.type, drag.sx, drag.sy);
       if (drag.sym) {
-        const si = SYM_INFO[drag.sym];
-        base = { ...base, sym: drag.sym, w: si.w, h: si.h, x: drag.sx - si.w / 2, y: drag.sy - si.h / 2, text: drag.sym === "relay" ? "OCR" : "" };
+        const si = infoOf(drag.sym, props.syms);
+        base = { ...base, sym: drag.sym, w: si.w, h: si.h, x: drag.sx - si.w / 2, y: drag.sy - si.h / 2, text: si.label };
       }
       const dw = drag.x - drag.sx;
       const dh = drag.y - drag.sy;
@@ -220,7 +221,7 @@ export function Canvas(props: Props) {
     setDrag(null);
   };
 
-  const ctx: RenderCtx = useMemo(() => ({ tags: props.tags, pageName: props.pageName }), [props.tags, props.pageName]);
+  const ctx: RenderCtx = useMemo(() => ({ tags: props.tags, pageName: props.pageName, syms: props.syms }), [props.tags, props.pageName, props.syms]);
   const selected = page.items.filter((i) => sel.has(i.id));
   const one = selected.length === 1 ? selected[0] : null;
   const sb = bounds(selected);
